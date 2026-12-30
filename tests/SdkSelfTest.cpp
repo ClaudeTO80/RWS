@@ -16,6 +16,7 @@
 
 #include "TK4CPP/DB/DB.h"
 
+#include "RwsSdk/AuthDB.h"
 #include "RwsSdk/AuthHandler.h"
 #include "RwsSdk/DbHandler.h"
 #include "RwsSdk/Entity.h"
@@ -101,6 +102,21 @@ namespace
 		writeFile(authXml, "<Authentication><DB><Connector><Type>SQLite</Type><ConnString>" + dbFile.string()
 			+ "</ConnString></Connector></DB></Authentication>");
 
+		// Item 13 of docs/REVIEW.md: the facade reports FAILED instead of dereferencing a missing back end.
+		check(rws::AuthHandler::authenticate("alice", "x").first == rws::sdk::ExecRes::FAILED,
+			"authenticate without a back end reports FAILED");
+		check(rws::AuthHandler::createUser("alice", "x").first == rws::sdk::ExecRes::FAILED,
+			"createUser without a back end reports FAILED");
+		check(rws::AuthHandler::deleteUser("alice").first == rws::sdk::ExecRes::FAILED,
+			"deleteUser without a back end reports FAILED");
+
+		const fs::path badXml = work / "auth_bad.xml";
+		writeFile(badXml, "<Authentication><DB><Connector><Type>Oracle</Type><ConnString>x</ConnString></Connector></DB></Authentication>");
+		check(rws::AuthHandler::create(badXml).first == rws::sdk::ExecRes::FAILED,
+			"an unsupported connector is reported, not accepted");
+		check(rws::AuthHandler::create(work / "missing_auth.xml").first == rws::sdk::ExecRes::FAILED,
+			"a missing auth.xml is reported");
+
 		const auto cfg = rws::AuthHandler::create(authXml);
 		check(cfg.first == rws::sdk::ExecRes::OK, "auth.xml is read and the SQLite back end is created");
 
@@ -145,6 +161,61 @@ namespace
 
 		// The raw key is refused when it is too short.
 		check(!rws::JWTHandler::loadSecretKey("short", error), "a short JWT key is refused");
+
+		// Items 10-12 of docs/REVIEW.md, on an AuthDB instance of its own.
+		std::string dbError;
+		auto db = rws::FactoryAuthDB::create({ "SQLite", dbFile.string() }, dbError);
+		check(db != nullptr, "FactoryAuthDB opens the test database: " + dbError);
+		auto probe = TK4CPP::DB::connect({ "sqlite3", "db=" + dbFile.string() });
+		check(probe.has_value(), "a second connection can read the test database");
+		if (!db || !probe)
+			return;
+
+		// Item 10: REMOVE deletes only the permission row that matches rolename, resource and method.
+		using Perm = rws::AuthBase::USERROLEACTION;
+		check(db->setRolePermission("rws_admin", "/api/a", rws::METHOD::GET, Perm::ADD).first == rws::sdk::ExecRes::OK,
+			"setRolePermission ADD (/api/a)");
+		check(db->setRolePermission("rws_admin", "/api/b", rws::METHOD::GET, Perm::ADD).first == rws::sdk::ExecRes::OK,
+			"setRolePermission ADD (/api/b)");
+		check(db->setRolePermission("rws_admin", "/api/a", rws::METHOD::GET, Perm::REMOVE).first == rws::sdk::ExecRes::OK,
+			"setRolePermission REMOVE (/api/a)");
+		auto perms = (*probe)->query("SELECT resource FROM auth_role_permissions WHERE rolename = 'rws_admin' ORDER BY resource");
+		const bool onlyB = perms && perms->rows.size() == 1
+			&& std::get_if<std::string>(&perms->rows.front().front())
+			&& *std::get_if<std::string>(&perms->rows.front().front()) == "/api/b";
+		check(onlyB, "after REMOVE only /api/b remains in auth_role_permissions");
+
+		// Item 11: update and remove do real work; they no longer report OK without changing anything.
+		check(db->update("alice", "new horse staple", "").first == rws::sdk::ExecRes::OK, "update changes the password");
+		check(db->authenticate("alice", "correct horse battery").first != rws::sdk::ExecRes::OK,
+			"the old password is refused after update");
+		check(db->authenticate("alice", "new horse staple").first == rws::sdk::ExecRes::OK,
+			"the new password is accepted after update");
+		check(db->remove("alice", "wrong", "").first != rws::sdk::ExecRes::OK, "remove refuses a wrong password");
+		check(db->remove("alice", "new horse staple", "").first == rws::sdk::ExecRes::OK,
+			"remove deletes the user when the password matches");
+		check(db->authenticate("alice", "new horse staple").first != rws::sdk::ExecRes::OK,
+			"a removed user cannot authenticate");
+		auto links = (*probe)->query("SELECT COUNT(*) FROM auth_user_roles WHERE username = 'alice'");
+		check(links && std::get_if<std::int64_t>(&links->rows.front().front()) && *std::get_if<std::int64_t>(&links->rows.front().front()) == 0,
+			"remove also deletes the user's role assignments");
+
+		// Item 12: affected-row counts (replacing affectedRowCount()) drive DATANOTFOUND.
+		check(db->update("nobody", "x", "").first == rws::sdk::ExecRes::DATANOTFOUND,
+			"update reports DATANOTFOUND for an unknown user");
+		check(db->deleteUser("nobody").first == rws::sdk::ExecRes::DATANOTFOUND,
+			"AuthDB::deleteUser reports DATANOTFOUND for an unknown user");
+
+		// deleteUser removes role assignments too, as remove() does.
+		check(db->createUser("bob", "bob password", "").first == rws::sdk::ExecRes::OK, "createUser bob");
+		check(db->setUserRole("bob", "rws_admin").first == rws::sdk::ExecRes::OK, "setUserRole bob");
+		check(db->deleteUser("bob").first == rws::sdk::ExecRes::OK, "deleteUser removes bob");
+		auto bobLinks = (*probe)->query("SELECT COUNT(*) FROM auth_user_roles WHERE username = 'bob'");
+		check(bobLinks && std::get_if<std::int64_t>(&bobLinks->rows.front().front())
+			&& *std::get_if<std::int64_t>(&bobLinks->rows.front().front()) == 0,
+			"deleteUser also deletes the user's role assignments");
+		check(db->removeRole("no-such-role").first == rws::sdk::ExecRes::DATANOTFOUND,
+			"removeRole reports DATANOTFOUND for an unknown role");
 	}
 
 	void testConfig(const fs::path& work)
