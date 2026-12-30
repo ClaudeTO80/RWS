@@ -1,0 +1,46 @@
+#pragma once
+
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <string>
+
+#include "RwsSdk/SDK.h"
+#include "TK4CPP/DB/Connection.h"
+#include "TK4CPP/DB/DB.h"
+#include "TK4CPP/XML/XML.h"
+
+namespace rws
+{
+	/// Opens a connection through TK4CPP::DB.
+	/// @param connector  "SQLite" (case sensitive). PostgreSQL is not available in TK4CPP::DB yet.
+	/// @param connString for SQLite, a file path (or ":memory:"); a value that already starts with "db=" is passed unchanged.
+	/// @param[out] error human-readable reason when the result is nullptr.
+	std::shared_ptr<TK4CPP::DB::IConnection> openConnection(const std::string& connector, const std::string& connString, std::string& error);
+
+	/// Owns the application database connection, configured from db.xml (<DB><Connector><Type/><ConnString/>).
+	/// Statements are written with named parameters (":name") and their values go in TK4CPP::DB::Params,
+	/// so user input is never concatenated into SQL text.
+	/// A connection is not thread-safe: callers that share it must serialise access.
+	class DbHandler
+	{
+	public:
+		ActionRes create(const std::filesystem::path& xmlFileName);
+		ActionRes create(const std::string& xmlFileName);
+
+		/// Opens a connection from a <DB> element. Returns nullptr (and sets @p error) when Type or ConnString is
+		/// missing or the connection cannot be opened.
+		std::shared_ptr<TK4CPP::DB::IConnection> create(const std::shared_ptr<TK4CPP::XML::IXmlElement>& dbNode, std::string& error);
+		std::shared_ptr<TK4CPP::DB::IConnection> create(const std::shared_ptr<TK4CPP::XML::IXmlElement>& dbNode);
+
+		std::shared_ptr<TK4CPP::DB::IConnection> getConnection() const;
+
+		/// Runs a query. Returns the rows, or an error when there is no connection or the statement fails.
+		TK4CPP::DB::Result<TK4CPP::DB::ResultSet> runQuery(const std::string& sql, const TK4CPP::DB::Params& params = {}) const;
+		/// Runs a statement without rows. Returns the number of affected rows.
+		TK4CPP::DB::Result<std::int64_t> runUpdateQuery(const std::string& sql, const TK4CPP::DB::Params& params = {}) const;
+
+	private:
+		std::shared_ptr<TK4CPP::DB::IConnection> m_conn{ nullptr };
+	};
+}

@@ -1,0 +1,111 @@
+# RWS server
+
+REST server over HTTP or HTTPS. It is built on cpp-httplib for the transport and on TK4CPP for
+cryptography (PBKDF2 passwords), JWT, JSON, XML and SQL access (`TK4CPP::DB`, SQLite backend).
+Application plugins are shared libraries loaded at start-up.
+
+Poco is no longer used: SQL goes through `TK4CPP::DB` and plugins are loaded through `rws::DynLib`
+(a small internal wrapper, see `TODO.md` for the plan to move it into TK4CPP).
+
+Casbin, the former authorization back end, is optional and OFF by default. Without it every request
+is denied (see [Authorization](#authorization)).
+
+## Documents
+
+| File                | Content                                                                   |
+| ------------------- | ------------------------------------------------------------------------- |
+| `README.md`         | This file: build, run, layout, behaviour                                  |
+| `TODO.md`           | Open items, the TK4CPP design for the Poco replacements, and the roadmap   |
+| `config/README.md`  | Run-time layout of the base folder and the configuration files            |
+| `3rdParty/README.md`| Third-party dependencies and how to provide them                          |
+| `docs/REVIEW.md`    | Review of the original code (in Italian). Partly superseded by `TODO.md`  |
+
+## Requirements
+
+- CMake 3.23 or newer and a C++23 compiler (verified with GCC 13.3)
+- OpenSSL 3.0 (HTTPS, and TK4CPP Crypto/JWT)
+- libxml2 (TK4CPP XML)
+- SQLite3 development files (TK4CPP::DB uses SOCI's SQLite3 driver)
+- Third-party sources in `3rdParty/`: cpp-httplib, TK4CPP, jwt-cpp, nlohmann-json, soci (see `3rdParty/README.md`).
+  `casbin-cpp` only when Casbin is enabled.
+
+## Build
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+./build/Server/Rws /path/to/base
+```
+
+Options:
+
+| Option               | Default | Meaning                                                                 |
+| -------------------- | ------- | ----------------------------------------------------------------------- |
+| `RWS_ENABLE_TLS`     | ON      | HTTPS support (needs OpenSSL 3)                                         |
+| `RWS_ENABLE_CASBIN`  | OFF     | Casbin authorization back end (needs `3rdParty/casbin-cpp`)              |
+| `RWS_BUILD_TESTS`    | OFF     | Builds `rws_selftest`                                                   |
+
+Self-test:
+
+```sh
+cmake -S . -B build -DRWS_BUILD_TESTS=ON && cmake --build build && ./build/rws_selftest
+```
+
+## Run
+
+The server takes one argument, the base folder. Its layout is described in `config/README.md`.
+
+```sh
+RWS_BOOTSTRAP_ADMIN_USER=admin RWS_BOOTSTRAP_ADMIN_PASSWORD='change-me-now' ./build/Server/Rws /path/to/base
+```
+
+The bootstrap variables are optional. When both are set, the server creates the `rws_admin` role and the
+user, and assigns the role. Nothing is created otherwise: there is no default account.
+
+The JWT signing key comes from `JWT/KeyFile` in `server.xml` or, when that is absent, from the
+`RWS_JWT_SECRET` environment variable. The server refuses to start without one.
+
+## Authorization
+
+Authorization is decided per request in a pre-routing handler:
+
+- `OPTIONS` requests get `200` with CORS headers.
+- A bearer token that does not validate gets `401`.
+- A request that the back end denies gets `401` (anonymous, with `WWW-Authenticate: Bearer`) or `403`
+  (authenticated).
+
+Without Casbin (the default build) no back end is installed, so **every request except `OPTIONS` is denied**.
+That includes `/auth/v1/login`, so no client can obtain a token from this build. Build with
+`-DRWS_ENABLE_CASBIN=ON` to use the policy files in `config/ACL/`. Casbin has not been link-verified
+in this revision (see `TODO.md`).
+
+## Database and plugins
+
+- `db.xml` (application database) and `auth.xml` (authentication database) use `Connector/Type` =
+  `SQLite`. For SQLite, `ConnString` is a file path (or `:memory:`), or `db=<file>` in the TK4CPP form.
+  PostgreSQL is not available in `TK4CPP::DB` yet and is refused with an error.
+- Authentication passwords are stored as PBKDF2-SHA256 PHC strings produced by `TK4CPP::Crypto`.
+  The legacy `salt` column is kept and written empty.
+- Plugins are listed in `apps/<name>/rws_app_server_config.xml`. Each library exports `onLoad` and the service
+  functions named in the file. Libraries stay loaded until the server exits.
+
+## Behaviour notes
+
+- Logging goes to `std::cout`, which is buffered: lines may be missing when the process is killed.
+- Relative paths in `server.xml` are resolved from `config/`; paths in `db.xml` and `auth.xml` are relative
+  to the working directory.
+
+## Verification
+
+Checked on Ubuntu 24.04 (arm64), GCC 13.3, CMake, OpenSSL 3.0, TK4CPP 1.7.0 (`b010e28`) with SOCI:
+
+- Debug build with TLS on and Casbin off: no errors, no warnings from RWS sources.
+- `rws_selftest`: all checks pass, covering JSON, PBKDF2 passwords, JWT, the `TK4CPP::DB` authentication
+  queries (create, list, role changes), `db.xml` and the filesystem layout.
+- HTTP smoke test with the example configuration: anonymous `GET` 401, `OPTIONS` 200, invalid bearer 401,
+  `POST /auth/v1/login` 401 (default deny).
+- HTTPS smoke test with a self-signed certificate: anonymous `GET` 401, `OPTIONS` 200, plain HTTP to the TLS port
+  gets no response.
+- Plugin smoke test: a shared library with `onLoad` and one service loaded through `rws::DynLib`. `onLoad` ran and
+  the route was registered (401 under default deny, not 404).
+- `RWS_ENABLE_CASBIN=ON`: the guarded sources pass a syntax check only; no full build or link yet.

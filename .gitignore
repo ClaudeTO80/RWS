@@ -1,0 +1,6 @@
+build/
+build-*/
+3rdParty/*
+!3rdParty/README.md
+*.key
+data/

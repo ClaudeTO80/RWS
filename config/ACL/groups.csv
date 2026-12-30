@@ -1,0 +1,3 @@
+# Casbin policies: p, subject, path, method. "*" is the subject of requests without a bearer token.
+p, *, /auth/v1/login, POST
+p, rws_admin, /api/test, GET

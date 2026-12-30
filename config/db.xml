@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Application database. Type: SQLite or PostgreSQL (PostgreSQL only with RWS_ENABLE_POSTGRESQL=ON). -->
+<DB>
+	<Connector>
+		<Type>SQLite</Type>
+		<ConnString>data/app.db</ConnString>
+	</Connector>
+</DB>

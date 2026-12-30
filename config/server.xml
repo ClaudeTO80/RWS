@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Server settings. Relative paths are resolved from this folder (config/). -->
+<Server>
+	<!-- Bind address. "localhost" accepts local connections only. -->
+	<Name>localhost</Name>
+	<Port>8080</Port>
+	<AuthenticationService>/auth/v1</AuthenticationService>
+
+	<!-- HTTPS. Requires a build with RWS_ENABLE_TLS=ON. When Enabled is false the server speaks plain HTTP. -->
+	<SSL>
+		<Enabled>false</Enabled>
+		<CertificateFile>certs/server.crt</CertificateFile>
+		<PrivateKeyFile>certs/server.key</PrivateKeyFile>
+	</SSL>
+
+	<!-- JWT signing key: a file readable only by the server user (chmod 600), at least 32 random bytes.
+	     Alternative: the RWS_JWT_SECRET environment variable. The server refuses to start without one. -->
+	<JWT>
+		<KeyFile>jwt.key</KeyFile>
+		<TokenDurationHours>24</TokenDurationHours>
+	</JWT>
+</Server>

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Authentication back end: the tables auth_user, auth_role, auth_user_roles and auth_role_permissions live here. -->
+<Authentication>
+	<DB>
+		<Connector>
+			<Type>SQLite</Type>
+			<ConnString>data/auth.db</ConnString>
+		</Connector>
+	</DB>
+</Authentication>
