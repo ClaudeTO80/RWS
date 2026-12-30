@@ -80,7 +80,8 @@ levels, a flush on each line and a file sink would replace it. TK4CPP_BUILD_LOGG
   review pass is needed on any new query.
 - PostgreSQL: the query placeholder check reads the SQL text (`:name`), and BLOB columns are not tested.
 - Schema management (creating the authentication tables) is done by hand. A migration step is missing.
-- `AuthDB::update` and `AuthDB::remove` are still "Not implemented".
+- `AuthDB::update` replaces a user's password; `AuthDB::remove` deletes a user and their role assignments after
+  checking the password. Both are implemented and covered by the self-test (REVIEW point 11).
 
 ### 3.3 Plugins
 

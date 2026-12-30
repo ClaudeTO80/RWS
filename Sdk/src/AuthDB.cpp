@@ -1,3 +1,4 @@
+#include <expected>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -61,6 +62,62 @@ namespace
 		}
 		return std::nullopt;
 	}
+
+	/// Deletes a user and all of its role assignments in one transaction.
+	/// @details Role links go first, so no assignment can outlive its user. Rolls back on any database error.
+	///          The caller must hold the AuthDB mutex.
+	/// @param conn The open connection.
+	/// @param uname The user to delete.
+	/// @return OK when the user row was deleted; DATANOTFOUND when no such user exists; FAILED on a database error.
+	Res deleteUserRows(TK4CPP::DB::IConnection& conn, const std::string& uname)
+	{
+		const Params params{ { "username", Value{ uname } } };
+		std::int64_t removed = 0;
+
+		auto done = TK4CPP::DB::transaction(conn, [&]() -> TK4CPP::DB::Result<void> {
+			auto roles = conn.execute("DELETE FROM auth_user_roles WHERE username = :username", params);
+			if (!roles)
+				return std::unexpected(roles.error());
+
+			auto user = conn.execute("DELETE FROM auth_user WHERE username = :username", params);
+			if (!user)
+				return std::unexpected(user.error());
+
+			removed = *user;
+			return {};
+		});
+		if (!done)
+			return fromDbError(done.error());
+
+		return removed == 0 ? Res{ Status::DATANOTFOUND, "User not found" } : ok();
+	}
+
+	/// Checks @p cred against the stored PHC hash of @p uname.
+	/// @details Unknown users and wrong passwords both report "Wrong credentials", so the result does not reveal
+	///          which usernames exist. The caller must hold the AuthDB mutex.
+	/// @param conn The open connection.
+	/// @param uname The username to check.
+	/// @param cred The password to verify.
+	/// @return OK when the password matches; FAILED otherwise, with the database or crypto error when one occurred.
+	Res verifyUser(TK4CPP::DB::IConnection& conn, const std::string& uname, const std::string& cred)
+	{
+		auto rs = conn.query("SELECT password FROM auth_user WHERE username = :username", { { "username", Value{ uname } } });
+		if (!rs)
+			return fromDbError(rs.error());
+
+		if (rs->rows.empty())
+			return failed("Wrong credentials");
+
+		const std::string storedHash = asText(rs->rows.front().front());
+		if (storedHash.empty())
+			return failed("Wrong credentials");
+
+		auto matches = TK4CPP::Crypto::verifyPassword(cred, storedHash);
+		if (!matches)
+			return fromCryptoError(matches.error());
+
+		return *matches ? ok() : failed("Wrong credentials");
+	}
 }
 
 void rws::AuthDB::initInternal(const std::vector<std::string>& values)
@@ -83,22 +140,7 @@ rws::ActionRes rws::AuthDB::authenticateInternal(const std::string& uname, const
 	if (!m_conn)
 		return failed("Authentication database is not open");
 
-	auto rs = m_conn->query("SELECT password FROM auth_user WHERE username = :username", { { "username", Value{ uname } } });
-	if (!rs)
-		return fromDbError(rs.error());
-
-	if (rs->rows.empty())
-		return failed("Wrong credentials");
-
-	const std::string storedHash = asText(rs->rows.front().front());
-	if (storedHash.empty())
-		return failed("Wrong credentials");
-
-	auto matches = TK4CPP::Crypto::verifyPassword(cred, storedHash);
-	if (!matches)
-		return fromCryptoError(matches.error());
-
-	return *matches ? ok() : failed("Wrong credentials");
+	return verifyUser(*m_conn, uname, cred);
 }
 
 rws::ActionRes rws::AuthDB::createUser(const std::string& uname, const std::string& pwd, const std::string& /*data*/)
@@ -130,11 +172,7 @@ rws::ActionRes rws::AuthDB::deleteUser(const std::string& uname)
 	if (!m_conn)
 		return failed("Authentication database is not open");
 
-	auto res = m_conn->execute("DELETE FROM auth_user WHERE username = :username", { { "username", Value{ uname } } });
-	if (!res)
-		return fromDbError(res.error());
-
-	return *res == 0 ? Res{ Status::DATANOTFOUND, "User not found" } : ok();
+	return deleteUserRows(*m_conn, uname);
 }
 
 rws::ActionRes rws::AuthDB::createRole(const std::string& rolename)
@@ -232,15 +270,61 @@ rws::ActionRes rws::AuthDB::removeUserRole(const std::string& user, const std::s
 	return res ? ok() : fromDbError(res.error());
 }
 
-rws::ActionRes rws::AuthDB::update(const std::string& /*uname*/, const std::string& /*pwd*/, const std::string& /*data*/)
+/**
+ * @brief Replaces the password of an existing user.
+ * @param uname The user to update; must exist.
+ * @param pwd The new password. It is stored as a PBKDF2-SHA256 PHC string, like createUser().
+ * @param data Not used by this back end; it is accepted for interface compatibility.
+ * @return OK on success; DATANOTFOUND when the user does not exist; WRONGDATA for empty arguments;
+ *         FAILED on a database or hashing error.
+ */
+rws::ActionRes rws::AuthDB::update(const std::string& uname, const std::string& pwd, const std::string& /*data*/)
 {
-	// Not implemented yet: report it instead of pretending the update succeeded.
-	return failed("Not implemented");
+	if (uname.empty() || pwd.empty())
+		return wrongData("Missing username or password");
+
+	// Hash outside the lock: PBKDF2 is deliberately slow.
+	auto hashed = TK4CPP::Crypto::hashPassword(pwd);
+	if (!hashed)
+		return fromCryptoError(hashed.error());
+
+	std::scoped_lock lock(m_mutex);
+	if (!m_conn)
+		return failed("Authentication database is not open");
+
+	auto res = m_conn->execute(
+		"UPDATE auth_user SET password = :password WHERE username = :username",
+		{ { "password", Value{ *hashed } }, { "username", Value{ uname } } });
+	if (!res)
+		return fromDbError(res.error());
+
+	return *res == 0 ? Res{ Status::DATANOTFOUND, "User not found" } : ok();
 }
 
-rws::ActionRes rws::AuthDB::remove(const std::string& /*uname*/, const std::string& /*pwd*/, const std::string& /*data*/)
+/**
+ * @brief Removes a user and all of its role assignments.
+ * @details The password must match the stored one, so that a caller who only knows the username cannot
+ *          delete the account. Both deletions run in one transaction.
+ * @param uname The user to remove.
+ * @param pwd The current password of @p uname.
+ * @param data Not used by this back end; it is accepted for interface compatibility.
+ * @return OK on success; FAILED with "Wrong credentials" for an unknown user or a wrong password;
+ *         WRONGDATA for empty arguments; FAILED on a database error (the transaction is rolled back).
+ */
+rws::ActionRes rws::AuthDB::remove(const std::string& uname, const std::string& pwd, const std::string& /*data*/)
 {
-	return failed("Not implemented");
+	if (uname.empty() || pwd.empty())
+		return wrongData("Missing username or password");
+
+	std::scoped_lock lock(m_mutex);
+	if (!m_conn)
+		return failed("Authentication database is not open");
+
+	const Res check = verifyUser(*m_conn, uname, pwd);
+	if (check.first != Status::OK)
+		return check;
+
+	return deleteUserRows(*m_conn, uname);
 }
 
 rws::ActionRes rws::AuthDB::getUserRoles(const std::string& uname, std::vector<std::string>& roles)
