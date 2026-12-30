@@ -10,6 +10,8 @@ namespace
 	{
 		if (connector == "SQLite")
 			return "sqlite3";
+		if (connector == "PostgreSQL")
+			return "postgresql";   // needs RWS_ENABLE_POSTGRESQL=ON (TK4CPP_DB_POSTGRESQL), otherwise TK4CPP refuses it
 		return std::nullopt;
 	}
 
@@ -28,7 +30,7 @@ std::shared_ptr<TK4CPP::DB::IConnection> rws::openConnection(const std::string& 
 	const auto driver = driverFor(connector);
 	if (!driver)
 	{
-		error = "unsupported connector '" + connector + "' (TK4CPP::DB has SQLite only)";
+		error = "unsupported connector '" + connector + "' (supported: SQLite, PostgreSQL)";
 		return nullptr;
 	}
 

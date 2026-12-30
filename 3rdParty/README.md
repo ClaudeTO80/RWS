@@ -17,6 +17,9 @@ Poco is no longer used. SQL goes through `TK4CPP::DB`, and plugins through `rws:
 
 SQLite3 development files are needed from the system (`find_package(SQLite3)`), because SOCI links them statically.
 
+libpq development files are required from the system only when `RWS_ENABLE_POSTGRESQL=ON` (default OFF). The
+CMake switch sets `TK4CPP_DB_POSTGRESQL`, which adds SOCI's PostgreSQL driver to `TK4CPP::DB`.
+
 OpenSSL 3.0 is required from the system when `RWS_ENABLE_TLS=ON` (default), because
 it is used by cpp-httplib for HTTPS and by TK4CPP for Crypto and JWT.
 

@@ -1,7 +1,7 @@
 # RWS server
 
 REST server over HTTP or HTTPS. It is built on cpp-httplib for the transport and on TK4CPP for
-cryptography (PBKDF2 passwords), JWT, JSON, XML and SQL access (`TK4CPP::DB`, SQLite backend).
+cryptography (PBKDF2 passwords), JWT, JSON, XML and SQL access (`TK4CPP::DB`, SQLite and optional PostgreSQL).
 Application plugins are shared libraries loaded at start-up.
 
 Poco is no longer used: SQL goes through `TK4CPP::DB` and plugins are loaded through `rws::DynLib`
@@ -26,6 +26,7 @@ is denied (see [Authorization](#authorization)).
 - OpenSSL 3.0 (HTTPS, and TK4CPP Crypto/JWT)
 - libxml2 (TK4CPP XML)
 - SQLite3 development files (TK4CPP::DB uses SOCI's SQLite3 driver)
+- libpq development files, only with `RWS_ENABLE_POSTGRESQL=ON` (SOCI's PostgreSQL driver)
 - Third-party sources in `3rdParty/`: cpp-httplib, TK4CPP, jwt-cpp, nlohmann-json, soci (see `3rdParty/README.md`).
   `casbin-cpp` only when Casbin is enabled.
 
@@ -43,6 +44,7 @@ Options:
 | -------------------- | ------- | ----------------------------------------------------------------------- |
 | `RWS_ENABLE_TLS`     | ON      | HTTPS support (needs OpenSSL 3)                                         |
 | `RWS_ENABLE_CASBIN`  | OFF     | Casbin authorization back end (needs `3rdParty/casbin-cpp`)              |
+| `RWS_ENABLE_POSTGRESQL` | OFF | PostgreSQL connector through `TK4CPP::DB` (needs libpq)               |
 | `RWS_BUILD_TESTS`    | OFF     | Builds `rws_selftest`                                                   |
 
 Self-test:
@@ -83,7 +85,7 @@ in this revision (see `TODO.md`).
 
 - `db.xml` (application database) and `auth.xml` (authentication database) use `Connector/Type` =
   `SQLite`. For SQLite, `ConnString` is a file path (or `:memory:`), or `db=<file>` in the TK4CPP form.
-  PostgreSQL is not available in `TK4CPP::DB` yet and is refused with an error.
+  PostgreSQL is available only when the server is built with `RWS_ENABLE_POSTGRESQL=ON` (needs libpq); otherwise it is refused with an error.
 - Authentication passwords are stored as PBKDF2-SHA256 PHC strings produced by `TK4CPP::Crypto`.
   The legacy `salt` column is kept and written empty.
 - Plugins are listed in `apps/<name>/rws_app_server_config.xml`. Each library exports `onLoad` and the service
@@ -108,4 +110,7 @@ Checked on Ubuntu 24.04 (arm64), GCC 13.3, CMake, OpenSSL 3.0, TK4CPP 1.7.0 (`b0
   gets no response.
 - Plugin smoke test: a shared library with `onLoad` and one service loaded through `rws::DynLib`. `onLoad` ran and
   the route was registered (401 under default deny, not 404).
+- `RWS_ENABLE_POSTGRESQL=ON` (2026-12-31, Debug, TK4CPP `fad38e7` with `TK4CPP_DB_POSTGRESQL`, libpq 16.16, Unix Makefiles):
+  the server builds and links, `RWS_BUILD_TESTS=ON` gives `rws_selftest` 29 of 29 `[ok]`, 0 failed. The selftest does
+  not open a PostgreSQL connection, so the PostgreSQL path of `openConnection()` is compiled but not run here.
 - `RWS_ENABLE_CASBIN=ON`: the guarded sources pass a syntax check only; no full build or link yet.
