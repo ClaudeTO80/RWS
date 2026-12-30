@@ -13,7 +13,7 @@
 namespace rws
 {
 	/// Opens a connection through TK4CPP::DB.
-	/// @param connector  "SQLite" (case sensitive). PostgreSQL is not available in TK4CPP::DB yet.
+	/// @param connector  "SQLite" or "PostgreSQL" (case sensitive). PostgreSQL needs RWS_ENABLE_POSTGRESQL=ON.
 	/// @param connString for SQLite, a file path (or ":memory:"); a value that already starts with "db=" is passed unchanged.
 	/// @param[out] error human-readable reason when the result is nullptr.
 	std::shared_ptr<TK4CPP::DB::IConnection> openConnection(const std::string& connector, const std::string& connString, std::string& error);

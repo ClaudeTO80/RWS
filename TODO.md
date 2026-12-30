@@ -10,7 +10,8 @@ the replacement; the rest is RWS work.
 - [x] Poco::SharedLibrary removed: plugins are loaded by `rws::DynLib` (`Sdk/src/DynLib.cpp`).
 - [x] Poco::JSON leftover in a comment removed. No `Poco` include or link remains in the sources or CMake.
 - [x] Casbin optional: `RWS_ENABLE_CASBIN` (default OFF). The server starts and denies requests without it.
-- [x] `RWS_ENABLE_POSTGRESQL` removed (PostgreSQL is not in `TK4CPP::DB`, see section 3).
+- [x] `RWS_ENABLE_POSTGRESQL` removed in the Poco-removal revision, and added back (OFF by default) once `TK4CPP::DB`
+      had the PostgreSQL driver (see 2.1).
 - [x] Authentication back end errors are reported (for example an unreachable database) instead of aborting.
 - [x] Self-test ported and extended to the listing and role-removal paths.
 
@@ -23,9 +24,9 @@ Already in TK4CPP: connections, named parameters, transactions (`Transaction` gu
 
 Gaps to close in TK4CPP:
 
-- PostgreSQL backend. `modules/DB/CMakeLists.txt` builds only SQLite3 and hard-codes the PostgreSQL backend off.
-  Plan: add the SOCI PostgreSQL backend to the TK4CPP DB build as an option (needs libpq), then accept
-  `PostgreSQL` again in `openConnection()`.
+- [x] PostgreSQL backend as an option: `TK4CPP_DB_POSTGRESQL` (default OFF, needs libpq) and the `RWS_ENABLE_POSTGRESQL`
+  switch in RWS. `openConnection()` accepts `PostgreSQL` again. Tested in TK4CPP with a local PostgreSQL 16;
+  not yet built as part of RWS.
 - Connection pooling is not needed yet. `IConnection` is not thread-safe, and RWS serialises access with a mutex.
   If request throughput becomes a problem, a small pool in TK4CPP would replace the single shared connection.
 
@@ -77,7 +78,7 @@ levels, a flush on each line and a file sink would replace it. TK4CPP_BUILD_LOGG
 
 - `DbHandler::runQuery` and `runUpdateQuery` take SQL text. Callers must bind values through `Params`; a
   review pass is needed on any new query.
-- PostgreSQL support depends on 2.1.
+- PostgreSQL: the query placeholder check reads the SQL text (`:name`), and BLOB columns are not tested.
 - Schema management (creating the authentication tables) is done by hand. A migration step is missing.
 - `AuthDB::update` and `AuthDB::remove` are still "Not implemented".
 

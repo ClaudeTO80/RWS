@@ -66,6 +66,9 @@ set(TK4CPP_BUILD_ENCODE    OFF CACHE BOOL "" FORCE)  # not used yet: no Base64 i
 set(TK4CPP_BUILD_JWT       ON  CACHE BOOL "" FORCE)
 set(TK4CPP_BUILD_DB        ON  CACHE BOOL "" FORCE)  # SQL access (SQLite); needs 3rdParty/soci and system SQLite3
 set(TK4CPP_DB_BACKEND      SOCI CACHE STRING "" FORCE)
+# PostgreSQL connector: adds the Soci PostgreSQL driver to TK4CPP::DB, which then links libpq.
+option(RWS_ENABLE_POSTGRESQL "Build the PostgreSQL connector (TK4CPP::DB with libpq)" OFF)
+set(TK4CPP_DB_POSTGRESQL   ${RWS_ENABLE_POSTGRESQL} CACHE BOOL "" FORCE)
 foreach(_m LOGGING SCHEDULER CSV ZIP PROCESS PROPERTIESFILE SAMPLING)
     set(TK4CPP_BUILD_${_m} OFF CACHE BOOL "" FORCE)
 endforeach()
