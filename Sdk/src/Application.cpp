@@ -1,6 +1,5 @@
-#include <iostream>
-
 #include "RwsSdk/Application.h"
+#include "RwsSdk/Log.h"
 #include "RwsSdk/XmlUtil.h"
 
 namespace
@@ -124,7 +123,7 @@ std::shared_ptr<rws::Service> rws::Service::load(const std::shared_ptr<TK4CPP::X
 		else if (temp == "patch")   output->m_method = rws::METHOD::PATCH;
 		else if (temp == "options") output->m_method = rws::METHOD::OPTIONS;
 		else if (temp == "delete")  output->m_method = rws::METHOD::DELETE_;
-		else std::cerr << "Unknown HTTP method '" << temp << "' in service: defaults to GET\n";
+		else rws::log::warn() << "Unknown HTTP method '" << temp << "' in service: defaults to GET";
 	}
 
 	output->m_name = xml::text(xmlNode, "Name");
@@ -232,7 +231,7 @@ std::pair<rws::sdk::ExecRes, std::string> rws::ApplicationSet::load(const std::f
 		if (m_map.contains(app->getName()))
 			return { sdk::ExecRes::DATAALREADYDEFINED, "Application " + app->getName() + " is already loaded" };
 
-		std::cout << "Application " << app->getName() << " loaded from " << xmlFileName.parent_path() << '\n';
+		rws::log::info() << "Application " << app->getName() << " loaded from " << xmlFileName.parent_path();
 		m_map.emplace(app->getName(), app);
 	}
 	else
@@ -245,7 +244,7 @@ std::pair<rws::sdk::ExecRes, std::string> rws::ApplicationSet::load(const std::f
 
 rws::ApplicationsHandler::ApplicationsHandler(const std::filesystem::path& appsFolder)
 {
-	std::cout << "Reading applications from " << appsFolder << '\n';
+	rws::log::info() << "Reading applications from " << appsFolder;
 	init(appsFolder);
 }
 
@@ -264,11 +263,11 @@ void rws::ApplicationsHandler::init(const std::filesystem::path& appsFolder)
 		if (auto cfgFile = dirEntry.path() / "rws_app_server_config.xml"; std::filesystem::exists(cfgFile))
 		{
 			if (auto [res, msg] = m_appSet->load(cfgFile); res != sdk::ExecRes::OK)
-				std::cerr << "Application skipped: " << msg << '\n';
+				rws::log::warn() << "Application skipped: " << msg;
 		}
 		else
 		{
-			std::cout << "Skipping folder " << dirEntry.path() << '\n';
+			rws::log::info() << "Skipping folder " << dirEntry.path();
 		}
 	}
 }

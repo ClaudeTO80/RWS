@@ -12,6 +12,7 @@ the folders below and stops with an error when one is missing.
 | `jwt-cpp/`         | https://github.com/Thalhammer/jwt-cpp (MIT)        | Needed by `TK4CPP::JWT` (header-only)     | yes      |
 | `nlohmann-json/`   | https://github.com/nlohmann/json (MIT)             | Needed by `TK4CPP::JSON` and `TK4CPP::JWT`| yes      |
 | `casbin-cpp/`      | https://github.com/casbin/casbin-cpp (Apache-2.0)  | Authorization policies (optional)         | only with `RWS_ENABLE_CASBIN=ON` |
+| `spdlog/`          | https://github.com/gabime/spdlog (MIT)            | Backend of `TK4CPP::Logging` (console log lines) | yes      |
 
 Poco is no longer used. SQL goes through `TK4CPP::DB`, and plugins through `rws::DynLib`.
 
@@ -34,6 +35,7 @@ git submodule add https://github.com/Thalhammer/jwt-cpp         3rdParty/jwt-cpp
 git submodule add https://github.com/nlohmann/json              3rdParty/nlohmann-json
 git submodule add https://github.com/SOCI/soci                  3rdParty/soci
 git submodule update --init --recursive                         # also fetches soci/3rdparty/fmt
+git submodule add https://github.com/gabime/spdlog                  3rdParty/spdlog
 git submodule add https://github.com/casbin/casbin-cpp          3rdParty/casbin-cpp   # only if Casbin is used
 ```
 

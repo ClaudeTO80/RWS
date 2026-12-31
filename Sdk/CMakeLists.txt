@@ -17,12 +17,12 @@ if(RWS_ENABLE_CASBIN)
 	target_link_libraries(RwsSdk PUBLIC casbin)
 endif()
 
-# Plugin loading (DynLib) uses dlopen on POSIX systems.
 target_link_libraries(RwsSdk PUBLIC
 	rws_httplib
 	TK4CPP::Crypto
 	TK4CPP::DB
+	TK4CPP::DynLib
 	TK4CPP::JSON
 	TK4CPP::JWT
-	TK4CPP::XML
-	${CMAKE_DL_LIBS})
+	TK4CPP::Logging
+	TK4CPP::XML)

@@ -7,8 +7,9 @@
 #include <type_traits>
 
 #include "RwsSdk/Rws.h"
-#include "RwsSdk/DynLib.h"
+#include "TK4CPP/DynLib/DynLib.h"
 #include "RwsSdk/FileSystemHandler.h"
+#include "RwsSdk/Log.h"
 #include "RwsSdk/XmlUtil.h"
 
 
@@ -89,23 +90,23 @@ bool rws::RWS::start()
 {
 	if (!m_svr)
 	{
-		std::cerr << "Server is not initialized\n";
+		rws::log::error() << "Server is not initialized";
 		return false;
 	}
 
 	// SSLServer reports invalid when the certificate or the private key cannot be loaded.
 	if (!m_svr->is_valid())
 	{
-		std::cerr << "Server cannot start: TLS certificate or private key could not be loaded\n";
+		rws::log::error() << "Server cannot start: TLS certificate or private key could not be loaded";
 		return false;
 	}
 
 	dumpLogo(std::cout);
-	std::cout << "Listening on " << (m_tls.enabled ? "https" : "http") << "://" << m_srvName << ':' << m_srvPort << '\n';
+	rws::log::info() << "Listening on " << (m_tls.enabled ? "https" : "http") << "://" << m_srvName << ':' << m_srvPort;
 
 	if (!m_svr->listen(m_srvName, m_srvPort))
 	{
-		std::cerr << "Cannot listen on " << m_srvName << ':' << m_srvPort << '\n';
+		rws::log::error() << "Cannot listen on " << m_srvName << ':' << m_srvPort;
 		return false;
 	}
 
@@ -143,14 +144,14 @@ bool rws::RWS::readCfg(const std::filesystem::path& xmlFileName)
 	auto doc = xml::load(xmlFileName);
 	if (!doc)
 	{
-		std::cerr << "Cannot read server configuration " << xmlFileName << '\n';
+		rws::log::error() << "Cannot read server configuration " << xmlFileName;
 		return false;
 	}
 
 	auto root = doc->root();
 	if (!root || root->name() != "Server")
 	{
-		std::cerr << "Server configuration must have a <Server> root element: " << xmlFileName << '\n';
+		rws::log::error() << "Server configuration must have a <Server> root element: " << xmlFileName;
 		return false;
 	}
 
@@ -163,7 +164,7 @@ bool rws::RWS::readCfg(const std::filesystem::path& xmlFileName)
 		auto [ptr, ec] = std::from_chars(port.data(), port.data() + port.size(), value);
 		if (ec != std::errc{} || ptr != port.data() + port.size() || value < 1 || value > 65535)
 		{
-			std::cerr << "Invalid <Port> in " << xmlFileName << ": " << port << '\n';
+			rws::log::error() << "Invalid <Port> in " << xmlFileName << ": " << port;
 			return false;
 		}
 		m_srvPort = value;
@@ -198,7 +199,7 @@ bool rws::RWS::createServer()
 #else
 	if (m_tls.enabled)
 	{
-		std::cerr << "HTTPS is enabled in server.xml, but this build has no OpenSSL support (configure with RWS_ENABLE_TLS=ON)\n";
+		rws::log::error() << "HTTPS is enabled in server.xml, but this build has no OpenSSL support (configure with RWS_ENABLE_TLS=ON)";
 		return false;
 	}
 	m_svr = std::make_unique<httplib::Server>();
@@ -215,7 +216,7 @@ bool rws::RWS::loadSigningKey()
 		if (JWTHandler::loadSecretKeyFromFile(m_jwtKeyFile, error))
 			return true;
 
-		std::cerr << "JWT key file " << m_jwtKeyFile << " rejected: " << error << '\n';
+		rws::log::error() << "JWT key file " << m_jwtKeyFile << " rejected: " << error;
 		return false;
 	}
 
@@ -224,11 +225,11 @@ bool rws::RWS::loadSigningKey()
 		if (JWTHandler::loadSecretKey(env, error))
 			return true;
 
-		std::cerr << "RWS_JWT_SECRET rejected: " << error << '\n';
+		rws::log::error() << "RWS_JWT_SECRET rejected: " << error;
 		return false;
 	}
 
-	std::cerr << "No JWT signing key: set <JWT><KeyFile> in server.xml or the RWS_JWT_SECRET environment variable\n";
+	rws::log::error() << "No JWT signing key: set <JWT><KeyFile> in server.xml or the RWS_JWT_SECRET environment variable";
 	return false;
 }
 
@@ -236,7 +237,7 @@ bool rws::RWS::initInternal(const std::filesystem::path& baseDir)
 {
 	if (!initFileSystemHandler(baseDir))
 	{
-		std::cerr << "Invalid base folder (it needs config/server.xml, config/db.xml and apps/): " << baseDir << '\n';
+		rws::log::error() << "Invalid base folder (it needs config/server.xml, config/db.xml and apps/): " << baseDir;
 		return false;
 	}
 
@@ -251,10 +252,10 @@ bool rws::RWS::initInternal(const std::filesystem::path& baseDir)
 
 	m_db = std::make_shared<DbHandler>();
 	if (const auto res = m_db->create(getFileSystemHandler()->getDbXmlFile()); res.first != sdk::ExecRes::OK)
-		std::cerr << "Warning: database not initialized: " << res.second << '\n';
+		rws::log::warn() << "Warning: database not initialized: " << res.second;
 
 	if (const auto res = AuthHandler::create(getFileSystemHandler()->getAuthXmlFile()); res.first != sdk::ExecRes::OK)
-		std::cerr << "Warning: authentication not initialized: " << res.second << '\n';
+		rws::log::warn() << "Warning: authentication not initialized: " << res.second;
 
 	return loadApplications();
 }
@@ -272,44 +273,43 @@ bool rws::RWS::loadApplications()
 		auto lib = app->getExecLib();
 		if (!lib)
 		{
-			std::cerr << "Application " << appName << " has no <Library> element: skipped\n";
+			rws::log::warn() << "Application " << appName << " has no <Library> element: skipped";
 			continue;
 		}
 
 		std::filesystem::path fullPath = lib->getFullPath();
 		if (fullPath.is_relative())
 			fullPath = appsPath / fullPath;
-		fullPath += DynLib::suffix();
+		fullPath += TK4CPP::DynLib::suffix();
 
 		if (!std::filesystem::exists(fullPath))
 		{
-			std::cerr << "Library of application " << appName << " not found: " << fullPath << '\n';
+			rws::log::error() << "Library of application " << appName << " not found: " << fullPath;
 			continue;
 		}
 
 		const auto libPath = std::filesystem::canonical(fullPath);
 
+		auto opened = TK4CPP::DynLib::open(libPath);
+		if (!opened)
+		{
+			rws::log::error() << "Cannot load " << libPath << ": " << opened.error().message;
+			continue;
+		}
+
 		// The library is owned by m_libraries from this point on, so it stays loaded for the whole life of
 		// the server: the routes registered below point into it. Every later "continue" is safe.
-		DynLib* sharedLib = nullptr;
-		try
+		m_libraries.push_back(std::move(*opened));
+		const TK4CPP::DynLib::Library& sharedLib = m_libraries.back();
+
+		const auto onLoadSymbol = sharedLib.symbol("onLoad");
+		if (!onLoadSymbol)
 		{
-			m_libraries.push_back(std::make_unique<DynLib>(libPath));
-			sharedLib = m_libraries.back().get();
-		}
-		catch (const std::exception& e)
-		{
-			std::cerr << "Cannot load " << libPath << ": " << e.what() << '\n';
+			rws::log::warn() << "Library " << libPath << " exports no onLoad: skipped";
 			continue;
 		}
 
-		if (!sharedLib->hasSymbol("onLoad"))
-		{
-			std::cerr << "Library " << libPath << " exports no onLoad: skipped\n";
-			continue;
-		}
-
-		auto fload = reinterpret_cast<ServiceLoadFun>(sharedLib->getSymbol("onLoad"));
+		auto fload = reinterpret_cast<ServiceLoadFun>(*onLoadSymbol);
 		fload(libPath.parent_path(), this);
 
 		const auto services = app->getServices();
@@ -319,13 +319,14 @@ bool rws::RWS::loadApplications()
 		for (const auto& [serviceName, service] : *services)
 		{
 			const std::string& funcName = service->getFuncName();
-			if (funcName.empty() || !sharedLib->hasSymbol(funcName))
+			const auto funcSymbol = sharedLib.symbol(funcName);  // an empty name is rejected by symbol()
+			if (!funcSymbol)
 			{
-				std::cerr << "Function " << funcName << " of service " << serviceName << " not found: skipped\n";
+				rws::log::warn() << "Function " << funcName << " of service " << serviceName << " not found: skipped";
 				continue;
 			}
 
-			auto f = reinterpret_cast<ServiceFunction>(sharedLib->getSymbol(funcName));
+			auto f = reinterpret_cast<ServiceFunction>(*funcSymbol);
 			const std::string route = app->getEntry() + service->getPath();
 
 			switch (service->getMethod())
