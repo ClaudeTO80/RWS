@@ -43,7 +43,7 @@ namespace
 		out << content;
 	}
 
-	/// Creates the authentication schema the AuthDB back end expects (see docs/REVIEW.md, section 4).
+	/// Creates the authentication schema the AuthDB back end expects (see docs/archive/REVIEW.md, section 4).
 	void createSchema(const fs::path& dbFile)
 	{
 		auto conn = TK4CPP::DB::connect({ "sqlite3", "db=" + dbFile.string() });
@@ -102,7 +102,7 @@ namespace
 		writeFile(authXml, "<Authentication><DB><Connector><Type>SQLite</Type><ConnString>" + dbFile.string()
 			+ "</ConnString></Connector></DB></Authentication>");
 
-		// Item 13 of docs/REVIEW.md: the facade reports FAILED instead of dereferencing a missing back end.
+		// Item 13 of docs/archive/REVIEW.md: the facade reports FAILED instead of dereferencing a missing back end.
 		check(rws::AuthHandler::authenticate("alice", "x").first == rws::sdk::ExecRes::FAILED,
 			"authenticate without a back end reports FAILED");
 		check(rws::AuthHandler::createUser("alice", "x").first == rws::sdk::ExecRes::FAILED,
@@ -162,7 +162,7 @@ namespace
 		// The raw key is refused when it is too short.
 		check(!rws::JWTHandler::loadSecretKey("short", error), "a short JWT key is refused");
 
-		// Items 10-12 of docs/REVIEW.md, on an AuthDB instance of its own.
+		// Items 10-12 of docs/archive/REVIEW.md, on an AuthDB instance of its own.
 		std::string dbError;
 		auto db = rws::FactoryAuthDB::create({ "SQLite", dbFile.string() }, dbError);
 		check(db != nullptr, "FactoryAuthDB opens the test database: " + dbError);
