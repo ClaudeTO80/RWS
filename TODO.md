@@ -126,3 +126,55 @@ need its own path.
 
 - [ ] Add the soci, TK4CPP and other third-party repositories as submodules (see `3rdParty/README.md`).
 - [ ] Decide whether `docs/REVIEW.md` is archived or rewritten in English.
+
+## 5. Authorization SDK: design
+
+Goal: service developers declare the permissions of their services, and server administrators manage
+roles and grants with the simplest tools. Analysis of the current code (`Server/src/Server.cpp`,
+`Sdk/src/AuthorizationHandler.cpp`, `Sdk/src/AuthDB.cpp`, `config/ACL/`):
+
+### 5.1 Problems in the current code
+
+- [ ] Two unconnected permission models: `auth_role_permissions` and `auth_user_roles` (written by `AuthDB`)
+      are never read by the authorization path, which uses only `groups.csv` and the in-memory Casbin groups.
+      `AuthDB::setRolePermission` has no effect on requests.
+- [ ] The JWT role claim is issued (see the `AuthBase` comment) but `preRouting` uses only the user name.
+- [ ] Casbin group memberships (`addUserToGroup`) are kept in memory only and are lost at restart. The `g`
+      lines of a policy file are ignored by `AuthorizationHandlerCasbin::loadPolicies`.
+- [ ] No management interface: no HTTP endpoint and no CLI to grant, revoke or inspect permissions.
+- [ ] Services do not declare the permission they need: `rws_app_server_config.xml` has no permission field,
+      and policies are global and written by hand in `groups.csv`.
+- [ ] Policies match the literal request path (`r.obj == p.obj`): no path parameters (`/users/:id`), one line per route.
+- [ ] The anonymous subject `*` shares the namespace of user names. Check whether `createUser` rejects `*`.
+- [ ] The Casbin `Enforcer` is shared by the httplib threads without a mutex; `AuthorizationHandler::m_h` is a static.
+- [ ] Authorization is per route only (RBAC): there is no support for object-level checks (e.g. a user may change only their own data).
+- [ ] No tests for authorization: `tests/SdkSelfTest.cpp` covers only the permission rows in the database.
+- [ ] Casbin is not link-verified and `3rdParty/casbin-cpp` is not in the repository.
+
+### 5.2 Proposed design
+
+- [ ] Single source of truth: a Casbin SQL adapter on the authentication database. `auth_user_roles` and
+      `auth_role_permissions` are read and written by Casbin. `groups.csv` becomes a seed, loaded only when the database is empty.
+- [ ] Declarative permissions in `rws_app_server_config.xml`, one `<Permission>` per `<Service>` (e.g. `users:read`).
+      At load time the server generates the rules under a per-application namespace (e.g. `app:crm:users:read`).
+      Routes without `<Permission>` stay denied.
+- [ ] Authorize on the service identity (`application/service`) taken from the registered route, not on the raw path.
+- [ ] Administrator CLI: `grant`, `revoke`, `assign`, `unassign`, `who-can <permission>`, and a dump of the routes without a permission at start-up.
+- [ ] Later: HTTP endpoints under `/auth/v1/`, protected by the `rws_admin` role.
+- [ ] Subject: a reserved sentinel for anonymous requests that user names cannot take.
+- [ ] Thread safety: `std::shared_mutex` around the enforcer (shared reads, exclusive writes).
+- [ ] Object-level authorization: define the approach (Casbin ABAC or service-side checks) before adding it.
+
+### 5.3 Test plan
+
+- [ ] Allow/deny matrix in `SdkSelfTest` (anonymous, user without role, user with role, revoked role, unknown route).
+- [ ] Smoke test with a plugin that declares two services with different permissions.
+- [ ] Restart test: grants and role assignments survive a restart.
+
+### 5.4 Order
+
+1. Single source of truth and persistence (5.2, first two items).
+2. Declarative permissions in service configuration.
+3. Administrator tools.
+4. Tests and thread safety.
+5. Object-level authorization, only if needed.
