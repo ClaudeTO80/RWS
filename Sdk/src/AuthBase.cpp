@@ -1,3 +1,7 @@
+/**
+ * @file AuthBase.cpp
+ * @brief Implementation of rws::AuthBase: credential check followed by token issuing.
+ */
 #include "RwsSdk/AuthBase.h"
 #include "RwsSdk/JWTHandler.h"
 

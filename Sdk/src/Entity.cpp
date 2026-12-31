@@ -1,3 +1,7 @@
+/**
+ * @file Entity.cpp
+ * @brief Implementation of the authentication entities and of EntityJsonSerializer.
+ */
 #include "RwsSdk/Entity.h"
 
 namespace

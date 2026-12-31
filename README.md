@@ -8,7 +8,7 @@ Poco is no longer used: SQL goes through `TK4CPP::DB` and plugins are loaded thr
 (a small internal wrapper, see `TODO.md` for the plan to move it into TK4CPP).
 
 Casbin, the former authorization back end, is optional and OFF by default. Without it every request
-is denied (see [Authorization](#authorization)).
+is denied (see the Authorization section below).
 
 ## Documents
 
@@ -51,6 +51,12 @@ Self-test:
 
 ```sh
 cmake -S . -B build -DRWS_BUILD_TESTS=ON && cmake --build build && ./build/rws_selftest
+```
+
+Documentation (API reference from the Doxygen comments, needs `doxygen`; `dot` is optional):
+
+```sh
+doxygen Doxyfile      # HTML output in build/doxygen/html, warnings in build/doxygen/warnings.log
 ```
 
 ## Run

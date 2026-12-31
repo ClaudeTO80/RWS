@@ -1,3 +1,7 @@
+/**
+ * @file JWTHandler.cpp
+ * @brief Implementation of rws::JWTHandler, forwarding to TK4CPP::JWT and mapping its key errors to text.
+ */
 #include "RwsSdk/JWTHandler.h"
 
 #include "TK4CPP/JWT/JWTHandler.h"

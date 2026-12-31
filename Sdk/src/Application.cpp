@@ -1,3 +1,7 @@
+/**
+ * @file Application.cpp
+ * @brief Implementation of the application configuration model and of ApplicationsHandler.
+ */
 #include "RwsSdk/Application.h"
 #include "RwsSdk/Log.h"
 #include "RwsSdk/XmlUtil.h"
@@ -51,7 +55,7 @@ std::shared_ptr<rws::Application> rws::Application::load(const std::filesystem::
 		}
 	}
 
-	// The original configuration uses <Servicies>; <Services> is accepted as well.
+	// The original configuration uses `<Servicies>`; `<Services>` is accepted as well.
 	if (auto servicesNode = xml::node(root, "Servicies"); servicesNode)
 		output->m_services = ServiceSet::load(servicesNode);
 	else if (auto servicesNode2 = xml::node(root, "Services"); servicesNode2)

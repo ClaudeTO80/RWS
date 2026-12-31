@@ -1,3 +1,7 @@
+/**
+ * @file XmlUtil.cpp
+ * @brief Implementation of the XML helpers, over the TK4CPP libxml2 backend.
+ */
 #include "RwsSdk/XmlUtil.h"
 
 #include "TK4CPP/XML/XmlLibxml2.h"

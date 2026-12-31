@@ -254,6 +254,10 @@ namespace
 	}
 }
 
+/**
+ * @brief Runs every self-test check.
+ * @return 0 when all checks pass, 1 otherwise.
+ */
 int main()
 {
 	const fs::path work = fs::temp_directory_path() / "rws_selftest";

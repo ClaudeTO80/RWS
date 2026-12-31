@@ -1,3 +1,7 @@
+/**
+ * @file Rws.cpp
+ * @brief Implementation of rws::RWS: configuration reading, start-up, plugin loading and route registration.
+ */
 #include <charconv>
 #include <system_error>
 #include <cstdlib>
