@@ -1,3 +1,7 @@
+/**
+ * @file DbHandler.cpp
+ * @brief Implementation of openConnection() and rws::DbHandler over TK4CPP::DB.
+ */
 #include <optional>
 
 #include "RwsSdk/DbHandler.h"
@@ -67,7 +71,7 @@ rws::ActionRes rws::DbHandler::create(const std::filesystem::path& xmlFileName)
 	if (!doc)
 		return { sdk::ExecRes::FAILED, "File " + xmlFileName.string() + " is not a valid XML document" };
 
-	// The root element of db.xml is <DB>.
+	// The root element of db.xml is `<DB>`.
 	std::string error;
 	m_conn = create(doc->root(), error);
 	if (!m_conn)

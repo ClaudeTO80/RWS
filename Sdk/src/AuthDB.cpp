@@ -1,3 +1,7 @@
+/**
+ * @file AuthDB.cpp
+ * @brief Implementation of rws::AuthDB and rws::FactoryAuthDB over TK4CPP::DB, with PBKDF2 passwords.
+ */
 #include <expected>
 #include <optional>
 #include <stdexcept>

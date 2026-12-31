@@ -1,3 +1,7 @@
+/**
+ * @file FileSystemHandler.cpp
+ * @brief Implementation of rws::FileSystemHandler: resolution and checking of the installation folders.
+ */
 #include "RwsSdk/FileSystemHandler.h"
 
 //std::filesystem::path  rws::FileSystemHandler::m_basePath{ "" };

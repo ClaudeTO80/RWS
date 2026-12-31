@@ -1,3 +1,7 @@
+/**
+ * @file AuthHandler.cpp
+ * @brief Implementation of rws::AuthHandler, the static facade over the authentication back end.
+ */
 #include "RwsSdk/AuthHandler.h"
 #include "RwsSdk/AuthDB.h"
 #include "RwsSdk/AuthBase.h"

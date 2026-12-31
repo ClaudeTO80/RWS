@@ -1,3 +1,7 @@
+/**
+ * @file AuthorizationHandler.cpp
+ * @brief Implementation of the Casbin authorization back end (when enabled) and of the static access point.
+ */
 #include "RwsSdk/AuthorizationHandler.h"
 
 #include <fstream>

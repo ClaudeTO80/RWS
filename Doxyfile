@@ -1,0 +1,81 @@
+# Doxyfile for the RWS server and SDK.
+# Generate the documentation from the repository root with:
+#   doxygen Doxyfile
+# The HTML output goes to build/doxygen/html (the build/ folder is git-ignored).
+# Only the Doxyfile keys that differ from the doxygen defaults are listed.
+
+# ---------------------------------------------------------------------------
+# Project
+# ---------------------------------------------------------------------------
+PROJECT_NAME           = "RWS"
+PROJECT_NUMBER         = 2.0.0
+PROJECT_BRIEF          = "REST server (HTTP/HTTPS) with TK4CPP authentication, database access and plugins"
+OUTPUT_DIRECTORY       = build/doxygen
+CREATE_SUBDIRS         = NO
+OUTPUT_LANGUAGE        = English
+STRIP_FROM_PATH        = .
+STRIP_FROM_INC_PATH    =
+
+# ---------------------------------------------------------------------------
+# Comment processing
+# ---------------------------------------------------------------------------
+JAVADOC_AUTOBRIEF      = YES
+MARKDOWN_SUPPORT       = YES
+TAB_SIZE               = 4
+BUILTIN_STL_SUPPORT    = YES
+EXTRACT_ALL            = NO
+EXTRACT_PRIVATE        = NO
+EXTRACT_STATIC         = YES
+HIDE_UNDOC_MEMBERS     = NO
+HIDE_UNDOC_CLASSES     = NO
+
+# ---------------------------------------------------------------------------
+# Input
+# ---------------------------------------------------------------------------
+INPUT                  = README.md \
+                         TODO.md \
+                         Sdk/include \
+                         Sdk/src \
+                         Server/src \
+                         tests
+USE_MDFILE_AS_MAINPAGE = README.md
+FILE_PATTERNS          = *.h *.cpp *.md
+RECURSIVE              = YES
+EXCLUDE                = 3rdParty/cpp-httplib \
+                         3rdParty/TK4CPP \
+                         3rdParty/jwt-cpp \
+                         3rdParty/nlohmann-json \
+                         3rdParty/soci \
+                         3rdParty/spdlog \
+                         3rdParty/casbin-cpp \
+                         build
+EXCLUDE_PATTERNS       = */3rdParty/* */build/*
+ENABLE_PREPROCESSING   = YES
+
+# ---------------------------------------------------------------------------
+# Warnings: every public entity should be documented
+# ---------------------------------------------------------------------------
+QUIET                  = NO
+WARNINGS               = YES
+WARN_IF_UNDOCUMENTED   = YES
+WARN_IF_DOC_ERROR      = YES
+WARN_NO_PARAMDOC       = NO
+WARN_AS_ERROR          = NO
+WARN_LOGFILE           = build/doxygen/warnings.log
+
+# ---------------------------------------------------------------------------
+# Output
+# ---------------------------------------------------------------------------
+GENERATE_HTML         = YES
+HTML_OUTPUT           = html
+GENERATE_LATEX        = NO
+GENERATE_XML          = NO
+SOURCE_BROWSER        = YES
+INLINE_SOURCES        = NO
+VERBATIM_HEADERS      = NO
+ALPHABETICAL_INDEX    = YES
+
+# Graphviz is optional: set to YES when the `dot` tool is installed.
+HAVE_DOT              = NO
+CALL_GRAPH            = NO
+CALLER_GRAPH          = NO

@@ -1,3 +1,7 @@
+/**
+ * @file SDK.cpp
+ * @brief Implementation of the response helpers declared in SDK.h.
+ */
 #include <cstdint>
 #include <map>
 #include <typeindex>

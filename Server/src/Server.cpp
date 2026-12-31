@@ -1,3 +1,8 @@
+/**
+ * @file Server.cpp
+ * @brief Entry point of the RWS server executable: argument handling, bootstrap administrator and pre-routing
+ *        authorization.
+ */
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
@@ -113,6 +118,12 @@ namespace
 	}
 }
 
+/**
+ * @brief Server entry point.
+ * @param argc Number of command-line arguments; one argument (the base folder) is expected.
+ * @param argv Command-line arguments: argv[1] is the base folder.
+ * @return 0 when the server stops normally, non-zero on configuration or start-up errors.
+ */
 int main(int argc, char** argv)
 {
 	// Console output with a flush after every record: a line written before a kill is not lost.

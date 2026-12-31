@@ -1,3 +1,7 @@
+/**
+ * @file JWTHandler.h
+ * @brief Creation and validation of the HS256 tokens of the server, backed by TK4CPP::JWT.
+ */
 #pragma once
 
 #include <chrono>
@@ -17,24 +21,58 @@ namespace rws
 		/// Loads the signing key from a file that must be owned by the effective user and not readable by others (POSIX).
 		/// @param path  Key file with at least 32 bytes of random data.
 		/// @param error Receives the reason when the call fails.
+		/// @return true when the key is loaded.
 		static bool loadSecretKeyFromFile(const std::filesystem::path& path, std::string& error);
 
 		/// Loads the signing key from a string (for example from an environment variable).
+		/// @param key   Key, at least 32 bytes.
+		/// @param error Receives the reason when the call fails.
+		/// @return true when the key is loaded.
 		static bool loadSecretKey(const std::string& key, std::string& error);
 
+		/// @return true when a signing key is loaded.
 		static bool hasSecretKey();
 
+		/// Sets the lifetime of the tokens created by create(). The value comes from JWT/TokenDurationHours in server.xml.
+		/// @param tokenDuration Lifetime.
 		static void setTokenDuration(std::chrono::duration<int> tokenDuration);
 
+		/// Validates a token. The overloads with an issuer or with claims check those values in addition to the token itself.
+		/// @param token The token.
+		/// @return true when the token is valid.
 		static bool validate(const std::string& token);
+		/// Validates a token and its issuer.
+		/// @param token  The token.
+		/// @param issuer Expected issuer.
+		/// @return true when the token is valid.
 		static bool validate(const std::string& token, const std::string& issuer);
+		/// Validates a token and its claims.
+		/// @param token  The token.
+		/// @param claims Expected claim values, by name.
+		/// @return true when the token is valid.
 		static bool validate(const std::string& token, const std::map<std::string, std::string>& claims);
+		/// Validates a token, its issuer and its claims.
+		/// @param token  The token.
+		/// @param issuer Expected issuer.
+		/// @param claims Expected claim values, by name.
+		/// @return true when the token is valid.
 		static bool validate(const std::string& token, const std::string& issuer, const std::map<std::string, std::string>& claims);
 
 		/// Returns the "user" claim of a valid token, or an empty string.
+		/// @param token The token.
 		static std::string getUser(const std::string& token);
 
+		/// Creates a token with the default lifetime.
+		/// @param username The "user" claim.
+		/// @param roles    The "roles" claim.
+		/// @return The signed token.
+		/// @throws (per TK4CPP::JWT) when no signing key is loaded.
 		static std::string create(const std::string& username, const std::vector<std::string>& roles);
+		/// Creates a token with a given lifetime.
+		/// @param username     The "user" claim.
+		/// @param roles        The "roles" claim.
+		/// @param tokenDuration Lifetime of this token.
+		/// @return The signed token.
 		static std::string create(const std::string& username, const std::vector<std::string>& roles,
 			const std::chrono::duration<int>& tokenDuration);
 	};
