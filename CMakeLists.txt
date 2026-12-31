@@ -78,6 +78,7 @@ add_subdirectory("${RWS_3RDPARTY_DIR}/TK4CPP" "${CMAKE_BINARY_DIR}/TK4CPP")
 
 add_subdirectory(Sdk)
 add_subdirectory(Server)
+add_subdirectory(Admin)
 
 option(RWS_BUILD_TESTS "Build the SDK self-test" OFF)
 if(RWS_BUILD_TESTS)

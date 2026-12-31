@@ -7,7 +7,7 @@ Application plugins are shared libraries loaded at start-up.
 Poco is no longer used: SQL goes through `TK4CPP::DB` and plugins are loaded through `rws::DynLib`
 (a small internal wrapper, see `TODO.md` for the plan to move it into TK4CPP).
 
-Casbin, the former authorization back end, is optional and OFF by default. Without it every request
+Casbin, the authorization back end, is optional and OFF by default. Without it every request
 is denied (see the Authorization section below).
 
 ## Documents
@@ -84,13 +84,33 @@ Authorization is decided per request in a pre-routing handler:
   server at start-up. The preflight allows `Authorization` and `Content-Type` explicitly, because a wildcard does
   not cover `Authorization`.
 - A bearer token that does not validate gets `401`.
+- A request that matches no registered route gets `404`, before any policy is checked.
+- The route gives the permission to check. A service with `<Permission>users:read</Permission>` in the application
+  `crm` is checked as `app:crm:users:read`. A route added with `addGet()` and the other methods is checked by its
+  path (for example `/auth/v1/login`). A route without a permission is denied to everyone; the server logs a warning
+  for it at start-up.
 - A request that the back end denies gets `401` (anonymous, with `WWW-Authenticate: Bearer`) or `403`
   (authenticated).
 
+The grants live in the authentication database: `auth_role_permissions` (role, permission, method) and
+`auth_user_roles` (user, role). The role `*` holds the rules of anonymous requests. The server reads them at
+start-up and again on `SIGHUP`. `config/ACL/groups.csv` is only a seed: it is imported when the database has no grant
+at all, and ignored afterwards. The user names `*` and the role names `*` are reserved. A user's membership is read
+from the database on each reload, so a role removed from a user stops working at the next reload, not when the token
+expires; the roles in the token are informational.
+
+Administration with the `RwsAdmin` executable (same base folder argument as the server):
+
+```sh
+RwsAdmin /path/to/base assign alice rws_admin
+RwsAdmin /path/to/base grant rws_admin app:crm:users:write POST
+RwsAdmin /path/to/base who-can app:crm:users:write POST
+kill -HUP <server pid>        # the server reloads the grants; a change made without SIGHUP applies at the next start
+```
+
 Without Casbin (the default build) no back end is installed, so **every request except `OPTIONS` is denied**.
 That includes `/auth/v1/login`, so no client can obtain a token from this build. Build with
-`-DRWS_ENABLE_CASBIN=ON` to use the policy files in `config/ACL/`. Casbin has not been link-verified
-in this revision (see `TODO.md`).
+`-DRWS_ENABLE_CASBIN=ON` to use the back end. Casbin is built from `3rdParty/casbin-cpp` (see `3rdParty/README.md`).
 
 ## Database and plugins
 
@@ -131,4 +151,10 @@ Checked on Ubuntu 24.04 (arm64), GCC 13.3, CMake, OpenSSL 3.0, TK4CPP 1.7.0 (`b0
 - `RWS_ENABLE_POSTGRESQL=ON` (2026-12-31, Debug, TK4CPP `fad38e7` with `TK4CPP_DB_POSTGRESQL`, libpq 16.16, Unix Makefiles):
   the server builds and links, `RWS_BUILD_TESTS=ON` gives `rws_selftest` 29 of 29 `[ok]`, 0 failed. The selftest does
   not open a PostgreSQL connection, so the PostgreSQL path of `openConnection()` is compiled but not run here.
-- `RWS_ENABLE_CASBIN=ON`: the guarded sources pass a syntax check only; no full build or link yet.
+- 2026-12-31 (Debug, Linux, GCC 13.3, casbin-cpp shallow clone of `main`): `RWS_ENABLE_CASBIN=ON` builds and links;
+  `rws_selftest` 'All checks passed' (124 checks, including the allow/deny matrix, reserved names, restart and a
+  concurrent check during reloads). The default build passes the same self-test.
+- Same day, HTTP smoke test with the Casbin build, one application with three services (two with permissions, one
+  without) and the login service: anonymous requests to a permissioned route 401, to an unknown path 404; a member
+  of a role 200 for the granted method and 403 otherwise; a route without permission 403 for everyone; a grant made
+  with `RwsAdmin` applies after `SIGHUP`, and grants and memberships survive a restart. Not committed as a script.

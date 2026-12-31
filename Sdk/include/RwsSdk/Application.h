@@ -68,7 +68,7 @@ namespace rws
 	class Service
 	{
 	public:
-		/// Reads a `<Service>` element: its method attribute, `<Name>`, `<Description>`, `<Path>` and `<Execution>`.
+		/// Reads a `<Service>` element: its method attribute, `<Name>`, `<Description>`, `<Path>`, `<Permission>` and `<Execution>`.
 		/// An unknown method is reported and replaced by GET.
 		/// @param xmlNode The `<Service>` element.
 		static std::shared_ptr<Service> load(const std::shared_ptr<TK4CPP::XML::IXmlElement>& xmlNode);
@@ -81,6 +81,9 @@ namespace rws
 		const std::string& getPath();
 		/// @return The exported function that implements the service.
 		const std::string& getFuncName();
+		/// @return The permission of the service, as written in `<Permission>` (for example "users:read"), or empty.
+		/// The server authorizes the route as "app:<application>:<permission>"; an empty value denies every request.
+		const std::string& getPermission() const;
 		/// @return The HTTP method of the route.
 		rws::METHOD getMethod();
 		/// @copydoc getMethod()
@@ -102,6 +105,7 @@ namespace rws
 		std::string m_name{ "" };                    ///< Service name.
 		std::string m_descr{ "" };                   ///< Description.
 		std::string m_path{ "" };                    ///< Path relative to the entry point.
+		std::string m_permission{ "" };              ///< Permission name, relative to the application (may be empty).
 		std::shared_ptr<ExecFunction> m_lib;         ///< Exported function.
 	};
 

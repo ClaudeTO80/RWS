@@ -1,3 +1,7 @@
-# Casbin policies: p, subject, path, method. "*" is the subject of requests without a bearer token.
+# Seed of the grants, read by the server only when the authorization database has no grant at all.
+# After that the database is the source of truth: change grants with RwsAdmin (see config/README.md).
+#   p, subject, permission, METHOD     the role (or "*" for anonymous requests) may use the permission
+#   g, user, role                      the user belongs to the role
+# A service permission is app:<application>:<Permission>; a route added in code is checked by its path.
 p, *, /auth/v1/login, POST
 p, rws_admin, /api/test, GET

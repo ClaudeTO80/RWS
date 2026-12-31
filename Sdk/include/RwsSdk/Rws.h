@@ -10,6 +10,7 @@
 #include <memory>
 #include <ostream>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <vector>
 
@@ -23,6 +24,7 @@
 #include "TK4CPP/DynLib/DynLib.h"
 #include "RwsSdk/FileSystemHandler.h"
 #include "RwsSdk/JWTHandler.h"
+#include "RwsSdk/RouteTable.h"
 
 namespace rws
 {
@@ -63,6 +65,15 @@ namespace rws
 			AuthorizationHandler::init(std::make_shared<T>(args...));
 			return true;
 		}
+
+		/// Finds the route that serves a request. Used by the pre-routing handler to pick the permission to check.
+		/// @param method HTTP method, upper case.
+		/// @param path   Request path, without the query string.
+		/// @return The route, or nullptr when no registered route matches (the request must then be refused).
+		const RouteEntry* findRoute(std::string_view method, std::string_view path) const;
+
+		/// @return Every registered route, in registration order.
+		const std::vector<RouteEntry>& routes() const;
 
 		/// Adds a GET route. Routes of plugins are added by their onLoad() entry point.
 		/// @param path Route path.
@@ -190,5 +201,7 @@ namespace rws
 
 		/// Loaded plugin libraries. They must outlive the routes that point into them.
 		std::vector<TK4CPP::DynLib::Library> m_libraries;
+
+		RouteTable m_routes;  ///< Every route with its permission, in registration order.
 	};
 }
