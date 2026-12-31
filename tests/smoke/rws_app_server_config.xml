@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Application>
+	<Info>
+		<Name>crm</Name>
+		<Entry>/crm/v1</Entry>
+		<Library>
+			<Path>.</Path>
+			<Name>crm</Name>
+		</Library>
+	</Info>
+	<Services>
+		<Service method="get">
+			<Name>users-list</Name>
+			<Path>/users</Path>
+			<Permission>users:read</Permission>
+			<Execution><Function><Name>listUsers</Name></Function></Execution>
+		</Service>
+		<Service method="post">
+			<Name>users-write</Name>
+			<Path>/users/:id</Path>
+			<Permission>users:write</Permission>
+			<Execution><Function><Name>writeUser</Name></Function></Execution>
+		</Service>
+		<Service method="get">
+			<Name>secret</Name>
+			<Path>/secret</Path>
+			<Execution><Function><Name>secret</Name></Function></Execution>
+		</Service>
+		<Service method="post">
+			<Name>login</Name>
+			<Path>/login</Path>
+			<Permission>login</Permission>
+			<Execution><Function><Name>login</Name></Function></Execution>
+		</Service>
+	</Services>
+</Application>

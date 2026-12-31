@@ -122,7 +122,7 @@ need its own path.
 ### 3.6 Tests
 
 - The self-test covers the SQLite path only. Add a PostgreSQL case when 2.1 is done.
-- The HTTP and HTTPS smoke tests are manual. Add a scripted version to `tests/`.
+- [x] The HTTP smoke test is scripted: `tests/smoke/run_smoke.sh`, run by `ctest` as `rws_smoke` in the Casbin build. HTTPS remains manual.
 - HTTPS was smoke-tested in a previous session with a self-signed certificate; repeat it on the final build.
 
 ## 4. Repository
@@ -184,7 +184,7 @@ HTTP smoke test; see README.md, Verification.
 ### 5.3 Test plan
 
 - [x] Allow/deny matrix in `SdkSelfTest` (anonymous, user without role, user with role, revoked role, unknown permission, empty permission). Unknown routes are checked by the HTTP smoke test only.
-- [~] Smoke test with a plugin that declares two services with different permissions: run by hand (not committed under `tests/`, see 3.6).
+- [x] Smoke test with a plugin that declares two services with different permissions: `tests/smoke/` (`crm` plugin, `rws_smoke` in ctest, see 3.6).
 - [x] Restart test: grants and role assignments survive a restart (`SdkSelfTest`, and the HTTP smoke test).
 
 ### 5.4 Order

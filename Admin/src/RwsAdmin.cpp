@@ -108,6 +108,12 @@ namespace
 
 int main(int argc, char** argv)
 {
+	// Closes the authentication connection before the process exits (see AuthHandler::close()).
+	struct AuthCloser
+	{
+		~AuthCloser() { rws::AuthHandler::close(); }
+	} authCloser;
+
 	if (argc < 3)
 	{
 		usage(argv[0]);

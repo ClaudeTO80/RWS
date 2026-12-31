@@ -199,6 +199,13 @@ int main(int argc, char** argv)
 		return 1;
 	}
 
+	// Declared before the server, so it runs after the server is destroyed: the authentication connection is closed
+	// while the database library is still alive (see AuthHandler::close()).
+	struct AuthCloser
+	{
+		~AuthCloser() { rws::AuthHandler::close(); }
+	} authCloser;
+
 	const std::filesystem::path baseDir(argv[1]);
 	if (!std::filesystem::is_directory(baseDir))
 	{

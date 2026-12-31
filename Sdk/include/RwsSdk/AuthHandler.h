@@ -58,6 +58,9 @@ namespace rws
 		/// Pushes the grants of the database to the authorization back end. Used at start-up and on SIGHUP.
 		/// @return OK when the back end holds the current grants, or when no back end is installed.
 		static ActionRes syncAuthorization();
+		/// Releases the back end and its database connection. Call it before the process exits: the connection must be
+		/// closed while the database library is still alive, not during static destruction.
+		static void close();
 		/// Imports the rules of a policy file (see parsePolicyFile()) when the database has no grant at all.
 		/// When it has any, the file is ignored and the result says so. Reserved names are refused before anything is written.
 		/// @return OK with a message on success; FAILED with the reason otherwise.

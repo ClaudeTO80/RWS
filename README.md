@@ -139,6 +139,8 @@ Checked on Ubuntu 24.04 (arm64), GCC 13.3, CMake, OpenSSL 3.0, TK4CPP 1.7.0 (`b0
 - Debug build with TLS on and Casbin off: no errors, no warnings from RWS sources.
 - `rws_selftest`: all checks pass, covering JSON, PBKDF2 passwords, JWT, the `TK4CPP::DB` authentication
   queries (create, list, role changes), `db.xml` and the filesystem layout.
+- Scripted HTTP smoke test `tests/smoke/run_smoke.sh` (run by `ctest` as `rws_smoke` in the Casbin build; it skips with code 77 if `curl` or `sqlite3`/`python3` is missing): a plugin with three services, anonymous `GET` 401, `OPTIONS` 200, invalid bearer 401,
+  unknown route 404, grant plus SIGHUP reload, revoke, restart persistence, `RwsAdmin` exit codes, and a server that exits on SIGTERM with status 0.
 - HTTP smoke test with the example configuration: anonymous `GET` 401, `OPTIONS` 200, invalid bearer 401,
   `POST /auth/v1/login` 401 (default deny).
 - HTTPS smoke test with a self-signed certificate: anonymous `GET` 401, `OPTIONS` 200, plain HTTP to the TLS port

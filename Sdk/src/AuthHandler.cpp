@@ -42,6 +42,11 @@ namespace
 	}
 }
 
+void rws::AuthHandler::close()
+{
+	m_authClass.reset();
+}
+
 rws::ActionRes rws::AuthHandler::create(const std::string& xmlFileName)
 {
 	return create(std::filesystem::path(xmlFileName));
