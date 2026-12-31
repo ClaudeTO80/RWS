@@ -2,6 +2,7 @@
  * @file Rws.cpp
  * @brief Implementation of rws::RWS: configuration reading, start-up, plugin loading and route registration.
  */
+#include <algorithm>
 #include <charconv>
 #include <system_error>
 #include <cstdlib>
@@ -9,6 +10,7 @@
 #include <ostream>
 #include <string_view>
 #include <type_traits>
+#include <vector>
 
 #include "RwsSdk/Rws.h"
 #include "TK4CPP/DynLib/DynLib.h"
@@ -32,6 +34,42 @@ namespace
 	bool parseBool(const std::string& value)
 	{
 		return value == "true" || value == "True" || value == "TRUE" || value == "1" || value == "yes";
+	}
+
+	/// Parses the comma-separated CORS origins of server.xml. Each entry is "*" (alone) or an http:// or https:// origin.
+	/// @param value Text of <CORS><AllowOrigin>.
+	/// @param origins Receives the parsed entries; empty when the value has no entries.
+	/// @param error   Receives the reason when the value is rejected.
+	/// @return false when an entry is malformed or "*" is combined with other origins.
+	bool parseOrigins(const std::string& value, std::vector<std::string>& origins, std::string& error)
+	{
+		origins.clear();
+		std::string_view rest(value);
+		while (!rest.empty())
+		{
+			const auto comma = rest.find(',');
+			std::string_view item = rest.substr(0, comma);
+			rest = (comma == std::string_view::npos) ? std::string_view{} : rest.substr(comma + 1);
+
+			while (!item.empty() && item.front() == ' ') item.remove_prefix(1);
+			while (!item.empty() && item.back() == ' ') item.remove_suffix(1);
+			if (item.empty())
+				continue;
+
+			if (item != "*" && !item.starts_with("http://") && !item.starts_with("https://"))
+			{
+				error = "origin must be \"*\" or start with http:// or https://: " + std::string(item);
+				return false;
+			}
+			origins.emplace_back(item);
+		}
+
+		if (origins.size() > 1 && std::find(origins.begin(), origins.end(), "*") != origins.end())
+		{
+			error = "\"*\" cannot be combined with other origins";
+			return false;
+		}
+		return true;
 	}
 }
 
@@ -181,6 +219,21 @@ bool rws::RWS::readCfg(const std::filesystem::path& xmlFileName)
 	m_tls.certFile = resolve(xml::text(root, "SSL/CertificateFile"), configDir).string();
 	m_tls.keyFile = resolve(xml::text(root, "SSL/PrivateKeyFile"), configDir).string();
 	m_jwtKeyFile = resolve(xml::text(root, "JWT/KeyFile"), configDir);
+
+	// CORS: no <CORS> element keeps the historical "*" policy; an element with no origins disables the CORS headers.
+	if (const auto corsNode = xml::node(root, "CORS/AllowOrigin"))
+	{
+		std::string error;
+		if (!parseOrigins(corsNode->value(), m_corsOrigins, error))
+		{
+			rws::log::error() << "Invalid <CORS><AllowOrigin> in " << xmlFileName << ": " << error;
+			return false;
+		}
+	}
+	else
+	{
+		m_corsOrigins = { "*" };
+	}
 
 	if (const std::string hours = xml::text(root, "JWT/TokenDurationHours"); !hours.empty())
 	{
@@ -415,6 +468,11 @@ const std::string& rws::RWS::name() const
 const std::string& rws::RWS::name()
 {
 	return m_srvName;
+}
+
+const std::vector<std::string>& rws::RWS::corsOrigins() const
+{
+	return m_corsOrigins;
 }
 
 const std::string& rws::RWS::authServiceName() const

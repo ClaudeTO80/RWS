@@ -104,10 +104,13 @@ need its own path.
 
 ### 3.4 Server
 
-- Signal handling (SIGINT/SIGTERM) is not wired to `RWS::stop()`.
-- CORS: `Access-Control-Allow-Origin: *` on every response. Make it configurable.
+- [x] Signal handling: SIGINT and SIGTERM call `RWS::stop()` through a watcher thread; exit status 0. A signal before `main` is not handled.
+- [x] CORS: `<CORS><AllowOrigin>` in `server.xml` (`*`, a list of origins, or disabled). The default is still `*`
+      (no element), which is a policy choice to confirm before deployment. The preflight now also lists `Authorization`.
 - Done (see 2.4): the logger flushes after every line.
-- JWT claims: no `iat`, `jti` or revocation; the issuer is fixed to `auth0`.
+- [ ] JWT claims: no `iat`, `jti` or revocation; the issuer is fixed to `auth0`. Blocked: `TK4CPP::JWT::JWTHandler::create()`
+      writes these claims, in the TK4CPP repository (its own `@todo` items). Options to decide: change TK4CPP, or create
+      tokens in RWS with a per-user cut-off (tokens issued before a revocation time are refused).
 
 ### 3.5 Security follow-ups from the review
 
