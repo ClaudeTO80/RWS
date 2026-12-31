@@ -80,12 +80,12 @@ need its own path.
 
 ### 3.1 Authorization (Casbin)
 
-- Casbin is ignored for now (as requested). Build with `RWS_ENABLE_CASBIN=ON` to compile it; a full build and link
-  have not been done in this revision.
-- Without an authorization back end, the login endpoint is unreachable. Decide the replacement: a static policy
-  table in `config/`, or an `AuthorizationClass` implementation that reads the auth database.
-- Group memberships created by the bootstrap are kept in memory by Casbin. They must be recreated at each start.
-- `AuthorizationHandler` is a process-wide static. Thread-safety of the Casbin enforcer is not verified.
+- Casbin is optional (`RWS_ENABLE_CASBIN=ON`). It builds and links, and the grants come from the database (see 5.1).
+  The default build has no back end, so the login endpoint is unreachable there.
+- `AuthorizationHandler` is a process-wide static, set once at start-up. The Casbin enforcer is guarded by one mutex.
+- The access log writes the request target, query string included. A login that takes its password in the query
+  string (as the smoke test does) therefore writes the password to the log. Logging should drop the query, or the
+  login should take a body. Not changed here.
 
 ### 3.2 Database
 
@@ -122,7 +122,7 @@ need its own path.
 ### 3.6 Tests
 
 - The self-test covers the SQLite path only. Add a PostgreSQL case when 2.1 is done.
-- The HTTP and HTTPS smoke tests are manual. Add a scripted version to `tests/`.
+- [x] The HTTP smoke test is scripted: `tests/smoke/run_smoke.sh`, run by `ctest` as `rws_smoke` in the Casbin build. HTTPS remains manual.
 - HTTPS was smoke-tested in a previous session with a self-signed certificate; repeat it on the final build.
 
 ## 4. Repository
@@ -138,41 +138,54 @@ roles and grants with the simplest tools. Analysis of the current code (`Server/
 
 ### 5.1 Problems in the current code
 
-- [ ] Two unconnected permission models: `auth_role_permissions` and `auth_user_roles` (written by `AuthDB`)
-      are never read by the authorization path, which uses only `groups.csv` and the in-memory Casbin groups.
-      `AuthDB::setRolePermission` has no effect on requests.
-- [ ] The JWT role claim is issued (see the `AuthBase` comment) but `preRouting` uses only the user name.
-- [ ] Casbin group memberships (`addUserToGroup`) are kept in memory only and are lost at restart. The `g`
-      lines of a policy file are ignored by `AuthorizationHandlerCasbin::loadPolicies`.
-- [ ] No management interface: no HTTP endpoint and no CLI to grant, revoke or inspect permissions.
-- [ ] Services do not declare the permission they need: `rws_app_server_config.xml` has no permission field,
-      and policies are global and written by hand in `groups.csv`.
-- [ ] Policies match the literal request path (`r.obj == p.obj`): no path parameters (`/users/:id`), one line per route.
-- [ ] The anonymous subject `*` shares the namespace of user names. Check whether `createUser` rejects `*`.
-- [ ] The Casbin `Enforcer` is shared by the httplib threads without a mutex; `AuthorizationHandler::m_h` is a static.
-- [ ] Authorization is per route only (RBAC): there is no support for object-level checks (e.g. a user may change only their own data).
-- [ ] No tests for authorization: `tests/SdkSelfTest.cpp` covers only the permission rows in the database.
-- [ ] Casbin is not link-verified and `3rdParty/casbin-cpp` is not in the repository.
+Status of each item on the branch `feature/authz-5-1`. Verified with `rws_selftest` (124 checks, Casbin build) and an
+HTTP smoke test; see README.md, Verification.
+
+- [x] Two unconnected permission models: `auth_role_permissions` and `auth_user_roles` are read by the authorization path
+      (`AuthDB::readGrants` into a `PolicySnapshot`, pushed to Casbin by `AuthHandler::syncAuthorization()`). `setRolePermission`
+      now has an effect after a refresh, which every change makes.
+- [x] JWT role claim: decided, not used for authorization. The token keeps the claim, but `preRouting` checks the current
+      memberships from the database, so a revoked role stops working at the next reload. Changing this would be a
+      choice between revocation latency and a stale claim; raise it if you prefer the claim.
+- [x] Casbin group memberships persisted: they come from `auth_user_roles`, and the `g` lines of `groups.csv` are imported
+      as a seed into an empty database (other `g` lines are refused, not ignored).
+- [x] Management interface: `RwsAdmin` (assign, unassign, grant, revoke, who-can, show) and SIGHUP reloads the grants.
+      No HTTP endpoint yet (5.2, later step).
+- [x] Services declare permissions: `<Permission>` in `<Service>`, checked as `app:<application>:<permission>`. A route
+      without `<Permission>` is denied to everyone and logged at start-up.
+- [x] Path parameters: the route table matches `:name` segments (`RouteTable`), and Casbin checks the permission name,
+      so there is one rule per permission instead of one per literal path. Routes not matched by the table get `404`.
+- [x] The anonymous subject `*` is reserved: `createUser`, `createRole` and `setUserRole` refuse it. Casbin subjects are
+      prefixed (`user:`, `role:`), so a user named like a role does not inherit the role's rules.
+- [x] Thread safety: every Casbin call takes one mutex. Deviation from 5.2: not a `shared_mutex`, because casbin-cpp's
+      `Enforce()` writes to a shared evaluator (`m_evalator`), so concurrent reads are not safe in this library.
+- [ ] Object-level authorization: not implemented. 5.2 asks for the approach to be defined first (see 5.2 below).
+- [x] Tests for authorization: allow/deny matrix, reserved names, restart, deleted roles and users, and a concurrent check
+      during reloads, in `tests/SdkSelfTest.cpp` (Casbin build). Found and fixed on the way: a role delete that changed
+      rows but reported "not found" left the old rules in place.
+- [x] Casbin is built and link-verified: `3rdParty/casbin-cpp` (shallow clone of `main`) builds and links. It is still not a
+      submodule (section 4).
 
 ### 5.2 Proposed design
 
-- [ ] Single source of truth: a Casbin SQL adapter on the authentication database. `auth_user_roles` and
-      `auth_role_permissions` are read and written by Casbin. `groups.csv` becomes a seed, loaded only when the database is empty.
-- [ ] Declarative permissions in `rws_app_server_config.xml`, one `<Permission>` per `<Service>` (e.g. `users:read`).
-      At load time the server generates the rules under a per-application namespace (e.g. `app:crm:users:read`).
-      Routes without `<Permission>` stay denied.
-- [ ] Authorize on the service identity (`application/service`) taken from the registered route, not on the raw path.
-- [ ] Administrator CLI: `grant`, `revoke`, `assign`, `unassign`, `who-can <permission>`, and a dump of the routes without a permission at start-up.
+- [x] Single source of truth: the authentication database holds the grants and the memberships; the Casbin back end is a
+      copy refreshed from it (not a Casbin SQL adapter: casbin-cpp has none for this schema). `groups.csv` is a seed, imported only into an empty database.
+- [x] Declarative permissions in `rws_app_server_config.xml`, one `<Permission>` per `<Service>` (e.g. `users:read`).
+      The permission is namespaced per application (`app:crm:users:read`). Routes without `<Permission>` stay denied.
+      Plugin routes added with `addGet()` and the other methods are checked by their path.
+- [x] Authorize on the service identity taken from the registered route (the permission name), not on the raw path.
+- [x] Administrator CLI: `grant`, `revoke`, `assign`, `unassign`, `who-can <permission>` (`RwsAdmin`). The dump of routes without a
+      permission is logged at start-up as one warning per route. SIGHUP reloads the grants.
 - [ ] Later: HTTP endpoints under `/auth/v1/`, protected by the `rws_admin` role.
-- [ ] Subject: a reserved sentinel for anonymous requests that user names cannot take.
-- [ ] Thread safety: `std::shared_mutex` around the enforcer (shared reads, exclusive writes).
+- [x] Subject: `*` is reserved for anonymous requests (`rws::anonymousSubject`).
+- [x] Thread safety: one mutex around the enforcer (see 5.1; `shared_mutex` is not safe with casbin-cpp's `Enforce()`).
 - [ ] Object-level authorization: define the approach (Casbin ABAC or service-side checks) before adding it.
 
 ### 5.3 Test plan
 
-- [ ] Allow/deny matrix in `SdkSelfTest` (anonymous, user without role, user with role, revoked role, unknown route).
-- [ ] Smoke test with a plugin that declares two services with different permissions.
-- [ ] Restart test: grants and role assignments survive a restart.
+- [x] Allow/deny matrix in `SdkSelfTest` (anonymous, user without role, user with role, revoked role, unknown permission, empty permission). Unknown routes are checked by the HTTP smoke test only.
+- [x] Smoke test with a plugin that declares two services with different permissions: `tests/smoke/` (`crm` plugin, `rws_smoke` in ctest, see 3.6).
+- [x] Restart test: grants and role assignments survive a restart (`SdkSelfTest`, and the HTTP smoke test).
 
 ### 5.4 Order
 

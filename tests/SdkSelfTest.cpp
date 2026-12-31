@@ -7,21 +7,28 @@
  * The executable returns 0 when every check passes and prints the failing check otherwise.
  * @note The test writes its files under a fresh temporary directory and removes it at the end.
  */
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <string>
+#include <thread>
+#include <vector>
 
 #include "TK4CPP/DB/DB.h"
 
 #include "RwsSdk/AuthDB.h"
 #include "RwsSdk/AuthHandler.h"
+#include "RwsSdk/AuthorizationHandler.h"
+#include "RwsSdk/Common.h"
 #include "RwsSdk/DbHandler.h"
 #include "RwsSdk/Entity.h"
 #include "RwsSdk/FileSystemHandler.h"
 #include "RwsSdk/JWTHandler.h"
+#include "RwsSdk/Policy.h"
+#include "RwsSdk/RouteTable.h"
 #include "RwsSdk/SDK.h"
 
 namespace fs = std::filesystem;
@@ -151,8 +158,11 @@ namespace
 		check(bad.first != rws::sdk::ExecRes::OK, "authenticate rejects a wrong password");
 		check(rws::AuthHandler::authenticate("nobody", "x").first != rws::sdk::ExecRes::OK, "authenticate rejects an unknown user");
 
+		// The last base64url character carries only part of its bits, so changing it can leave the signature
+		// unchanged. A character in the middle of the signature always changes it.
 		std::string tampered = ok.second;
-		tampered.back() = (tampered.back() == 'A') ? 'B' : 'A';
+		const size_t middle = tampered.size() - 20;
+		tampered[middle] = (tampered[middle] == 'A') ? 'B' : 'A';
 		check(!rws::JWTHandler::validate(tampered), "a tampered token is rejected");
 		check(!rws::JWTHandler::validate("not-a-token"), "a malformed token is rejected");
 
@@ -218,6 +228,214 @@ namespace
 			"removeRole reports DATANOTFOUND for an unknown role");
 	}
 
+	/// Pure rules: method names, route patterns, the route table and the policy file reader.
+	void testRoutesAndPolicyFile(const fs::path& work)
+	{
+		std::cout << "Routes, methods and the policy file\n";
+
+		check(rws::methodFromString("DELETE") == rws::METHOD::DELETE_, "methodFromString reads DELETE");
+		check(!rws::methodFromString("delete"), "methodFromString is case-sensitive");
+		check(rws::methodToString(rws::METHOD::DELETE_) == "DELETE", "methodToString writes DELETE");
+
+		check(rws::matchRoute("/users/:id", "/users/42"), "a :param segment matches one segment");
+		check(!rws::matchRoute("/users/:id", "/users/"), "a :param segment does not match an empty segment");
+		check(!rws::matchRoute("/users/:id", "/users/42/x"), "a :param segment does not match two segments");
+		check(!rws::matchRoute("/users", "/users/"), "a trailing slash makes a different path");
+		check(rws::matchRoute("/auth/v1/login", "/auth/v1/login"), "a literal route matches itself");
+		check(!rws::matchRoute("/a/b", "/a/c"), "a literal route does not match another path");
+
+		rws::RouteTable table;
+		table.add(rws::METHOD::GET, "/users/:id", "app:crm:users:read");
+		table.add(rws::METHOD::POST, "/users/:id", "app:crm:users:write");
+		const auto* hit = table.find(rws::METHOD::POST, "/users/7");
+		check(hit && hit->permission == "app:crm:users:write", "find selects the route by method");
+		check(table.find(rws::METHOD::DELETE_, "/users/7") == nullptr, "find returns nullptr for an unregistered method");
+
+		const fs::path good = work / "good.csv";
+		writeFile(good, "# comment line\n\np, *, /auth/v1/login, POST\n  p , rws_admin , app:crm:users:read , GET  # trailing\ng, alice, rws_admin\n");
+		rws::PolicySnapshot snapshot;
+		std::string error;
+		check(rws::parsePolicyFile(good, snapshot, error), "a valid policy file is read");
+		check(snapshot.policies.size() == 2 && snapshot.groupings.size() == 1, "the rules are counted");
+		check(snapshot.policies.size() == 2 && snapshot.policies[1].role == "rws_admin"
+			&& snapshot.policies[1].permission == "app:crm:users:read" && snapshot.policies[1].method == "GET",
+			"fields are trimmed and the comment is ignored");
+
+		const fs::path badMethod = work / "bad_method.csv";
+		writeFile(badMethod, "p, rws_admin, x, FETCH\n");
+		rws::PolicySnapshot unchanged;
+		check(!rws::parsePolicyFile(badMethod, unchanged, error) && error.find("FETCH") != std::string::npos,
+			"an unknown method is reported with its name");
+		check(unchanged.policies.empty(), "a file with an error adds no rule");
+
+		const fs::path badType = work / "bad_type.csv";
+		writeFile(badType, "p, a, b, GET\nx, a, b\n");
+		check(!rws::parsePolicyFile(badType, unchanged, error) && error.find(":2:") != std::string::npos,
+			"an unknown rule type names its line");
+		check(unchanged.policies.empty(), "a file with a later error adds no rule from earlier lines");
+
+		check(!rws::parsePolicyFile(work / "missing.csv", unchanged, error), "a missing policy file is an error");
+	}
+
+#ifdef RWS_WITH_CASBIN
+	/// The model of config/ACL/acl.conf, written to the work folder so that the test does not depend on the repository.
+	constexpr const char* kAclModel = R"(
+[request_definition]
+r = sub, obj, act
+
+[policy_definition]
+p = sub, obj, act
+
+[role_definition]
+g = _, _
+
+[policy_effect]
+e = some(where (p.eft == allow))
+
+[matchers]
+m = (r.sub == p.sub || g(r.sub, p.sub)) && r.obj == p.obj && r.act == p.act
+)";
+
+	/// Points AuthHandler at a fresh authentication database in @p dir, as a server start does.
+	bool openFreshAuth(const fs::path& dir)
+	{
+		fs::create_directories(dir);
+		const fs::path dbFile = dir / "auth.db";
+		createSchema(dbFile);
+		const fs::path authXml = dir / "auth.xml";
+		writeFile(authXml, "<Authentication><DB><Connector><Type>SQLite</Type><ConnString>" + dbFile.string()
+			+ "</ConnString></Connector></DB></Authentication>");
+		return rws::AuthHandler::create(authXml).first == rws::sdk::ExecRes::OK;
+	}
+
+	/// Installs a Casbin back end, as a server start does, and loads the grants of the database into it.
+	bool installCasbin(const fs::path& modelFile)
+	{
+		rws::AuthorizationHandler::init(std::make_shared<rws::AuthorizationHandlerCasbin>(modelFile.string()));
+		return rws::AuthHandler::syncAuthorization().first == rws::sdk::ExecRes::OK;
+	}
+
+	void testAuthorization(const fs::path& work)
+	{
+		std::cout << "Authorization (Casbin, grants from the database)\n";
+
+		const fs::path model = work / "acl.conf";
+		writeFile(model, kAclModel);
+
+		const fs::path dir = work / "authz";
+		check(openFreshAuth(dir), "a fresh authentication database is opened");
+		check(installCasbin(model), "the back end is installed from an empty database");
+		check(rws::AuthHandler::createUser("alice", "a long enough password").first == rws::sdk::ExecRes::OK, "alice is created");
+		check(rws::AuthHandler::createRole("rws_admin").first == rws::sdk::ExecRes::OK, "the role rws_admin is created");
+
+		const fs::path seed = work / "groups.csv";
+		writeFile(seed, "p, *, /auth/v1/login, POST\np, rws_admin, app:crm:users:read, GET\ng, alice, rws_admin\n");
+		check(rws::AuthHandler::importSeed(seed).first == rws::sdk::ExecRes::OK, "the seed is imported into an empty database");
+
+		check(rws::AuthorizationHandler::isAuthorized("*", "/auth/v1/login", "POST"), "anonymous POST to the login route is allowed");
+		check(!rws::AuthorizationHandler::isAuthorized("*", "/auth/v1/login", "GET"), "anonymous GET to the login route is denied");
+		check(rws::AuthorizationHandler::isAuthorized("alice", "app:crm:users:read", "GET"), "a member of the role is allowed");
+		check(!rws::AuthorizationHandler::isAuthorized("alice", "app:crm:users:read", "POST"), "the method must match");
+		check(!rws::AuthorizationHandler::isAuthorized("bob", "app:crm:users:read", "GET"), "a user without a role is denied");
+		check(!rws::AuthorizationHandler::isAuthorized("alice", "app:crm:users:delete", "GET"), "an unknown permission is denied");
+		check(!rws::AuthorizationHandler::isAuthorized("alice", "", "GET"), "an empty permission (no <Permission>) is denied");
+
+		check(rws::AuthHandler::createUser("rws_admin", "a long enough password").first == rws::sdk::ExecRes::OK,
+			"a user may have the name of a role");
+		check(!rws::AuthorizationHandler::isAuthorized("rws_admin", "app:crm:users:read", "GET"),
+			"a user named like a role does not inherit the role's rules");
+
+		// Changes made through the facade reach the back end at once.
+		check(rws::AuthHandler::removeUserRole("alice", "rws_admin").first == rws::sdk::ExecRes::OK, "a role is removed from alice");
+		check(!rws::AuthorizationHandler::isAuthorized("alice", "app:crm:users:read", "GET"), "a removed membership is denied at once");
+		check(rws::AuthHandler::setUserRole("alice", "rws_admin").first == rws::sdk::ExecRes::OK, "the role is assigned again");
+		check(rws::AuthorizationHandler::isAuthorized("alice", "app:crm:users:read", "GET"), "a new membership is allowed at once");
+
+		check(rws::AuthHandler::setRolePermission("rws_admin", "app:crm:users:write", "POST", true).first == rws::sdk::ExecRes::OK,
+			"a grant is added");
+		check(rws::AuthorizationHandler::isAuthorized("alice", "app:crm:users:write", "POST"), "a new grant is allowed at once");
+		check(rws::AuthHandler::setRolePermission("rws_admin", "app:crm:users:write", "POST", true).first == rws::sdk::ExecRes::OK,
+			"the same grant twice is accepted");
+		rws::PolicySnapshot snapshot;
+		check(rws::AuthHandler::readGrants(snapshot).first == rws::sdk::ExecRes::OK, "the grants can be read back");
+		size_t writeRows = 0;
+		for (const auto& p : snapshot.policies)
+			writeRows += (p.permission == "app:crm:users:write" && p.role == "rws_admin") ? 1 : 0;
+		check(writeRows == 1, "a grant added twice is stored once");
+
+		check(rws::AuthHandler::setRolePermission("rws_admin", "app:crm:users:write", "POST", false).first == rws::sdk::ExecRes::OK,
+			"a grant is removed");
+		check(!rws::AuthorizationHandler::isAuthorized("alice", "app:crm:users:write", "POST"), "a removed grant is denied at once");
+		check(rws::AuthHandler::setRolePermission("rws_admin", "x", "FETCH", true).first == rws::sdk::ExecRes::WRONGDATA,
+			"an unknown method is refused");
+
+		// Reserved names: the anonymous subject cannot be a user, a role or a member of a role.
+		check(rws::AuthHandler::createUser("*", "pwd").first != rws::sdk::ExecRes::OK, "createUser refuses the reserved name");
+		check(rws::AuthHandler::createRole("*").first != rws::sdk::ExecRes::OK, "createRole refuses the reserved name");
+		check(rws::AuthHandler::setUserRole("alice", "*").first != rws::sdk::ExecRes::OK, "setUserRole refuses the anonymous role");
+		check(rws::AuthHandler::setUserRole("*", "rws_admin").first != rws::sdk::ExecRes::OK, "setUserRole refuses the anonymous user");
+		const fs::path reservedSeed = work / "reserved_seed.csv";
+		writeFile(reservedSeed, "g, *, rws_admin\n");
+		check(rws::AuthHandler::importSeed(reservedSeed).first != rws::sdk::ExecRes::OK, "a seed with the reserved name is refused");
+
+		// Deleting a role removes its grants and memberships, so a role created later with the same name starts empty.
+		check(rws::AuthHandler::deleteRole("rws_admin").first == rws::sdk::ExecRes::OK, "the role is deleted");
+		check(!rws::AuthorizationHandler::isAuthorized("alice", "app:crm:users:read", "GET"), "a deleted role grants nothing");
+		check(rws::AuthHandler::createRole("rws_admin").first == rws::sdk::ExecRes::OK, "the role is created again");
+		check(!rws::AuthorizationHandler::isAuthorized("alice", "app:crm:users:read", "GET"), "a new role with an old name starts empty");
+
+		// Restart: a new back end and a new start-up load give the same answers, because the grants are in the database.
+		check(rws::AuthHandler::setRolePermission("rws_admin", "app:crm:users:read", "GET", true).first == rws::sdk::ExecRes::OK,
+			"the grant is restored before the restart");
+		check(rws::AuthHandler::setUserRole("alice", "rws_admin").first == rws::sdk::ExecRes::OK, "alice is a member again");
+		check(rws::AuthHandler::create(dir / "auth.xml").first == rws::sdk::ExecRes::OK,
+			"the authentication database is opened again, as after a restart");
+		check(installCasbin(model), "the back end is installed again from the database");
+		check(rws::AuthorizationHandler::isAuthorized("alice", "app:crm:users:read", "GET"), "grants survive a restart");
+		check(rws::AuthorizationHandler::isAuthorized("*", "/auth/v1/login", "POST"), "anonymous rules survive a restart");
+
+		// Seeding into a database that already has grants changes nothing.
+		check(rws::AuthHandler::importSeed(seed).first == rws::sdk::ExecRes::OK, "a seed on a non-empty database is not an error");
+		check(!rws::AuthorizationHandler::isAuthorized("alice", "app:crm:users:write", "POST"),
+			"the seed does not add rules to a non-empty database");
+
+		// Deleting a user removes the membership.
+		check(rws::AuthHandler::deleteUser("alice").first == rws::sdk::ExecRes::OK, "alice is deleted");
+		check(!rws::AuthorizationHandler::isAuthorized("alice", "app:crm:users:read", "GET"), "a deleted user is denied");
+
+		// Several request threads checking while the grants are reloaded: the back end must not crash or lose its rules.
+		check(rws::AuthHandler::createUser("carol", "another password").first == rws::sdk::ExecRes::OK, "carol is created");
+		check(rws::AuthHandler::setUserRole("carol", "rws_admin").first == rws::sdk::ExecRes::OK, "carol joins rws_admin");
+		std::atomic<int> wrong{ 0 };
+		std::vector<std::thread> readers;
+		for (int t = 0; t < 4; ++t)
+		{
+			readers.emplace_back([&wrong] {
+				for (int i = 0; i < 500; ++i)
+				{
+					if (!rws::AuthorizationHandler::isAuthorized("carol", "app:crm:users:read", "GET"))
+						++wrong;
+				}
+			});
+		}
+		for (int i = 0; i < 20; ++i)
+			rws::AuthHandler::syncAuthorization();
+		for (auto& th : readers)
+			th.join();
+		check(wrong.load() == 0, "concurrent checks during reloads keep the answer");
+	}
+#endif  // RWS_WITH_CASBIN
+
+	void testNoBackEnd()
+	{
+		std::cout << "No authorization back end\n";
+		rws::AuthorizationHandler::init(nullptr);
+		check(!rws::AuthorizationHandler::isInstalled(), "no back end is installed");
+		check(!rws::AuthorizationHandler::isAuthorized("*", "/auth/v1/login", "POST"), "every request is denied without a back end");
+		check(rws::AuthHandler::syncAuthorization().first == rws::sdk::ExecRes::OK,
+			"syncAuthorization is a no-op without a back end");
+	}
+
 	void testConfig(const fs::path& work)
 	{
 		std::cout << "Configuration readers\n";
@@ -267,6 +485,11 @@ int main()
 
 	testJson();
 	testAuthAndJwt(work);
+	testRoutesAndPolicyFile(work);
+	testNoBackEnd();
+#ifdef RWS_WITH_CASBIN
+	testAuthorization(work);
+#endif
 	testConfig(work);
 	testFilesystemLayout(work);
 

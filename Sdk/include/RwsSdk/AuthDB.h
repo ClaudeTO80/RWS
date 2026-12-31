@@ -19,6 +19,8 @@ namespace rws
 	/// Every public operation holds an internal mutex, because a TK4CPP::DB connection is not thread-safe.
 	/// The tables are auth_user, auth_role, auth_user_roles and auth_role_permissions. This class does not
 	/// create them: the schema is managed by hand (see TODO.md, section 3.2).
+	/// The names "*" (rws::anonymousSubject) is reserved: it cannot be a user or a role assigned to a user.
+	/// As a role in auth_role_permissions it holds the rules of the anonymous requests.
 	class AuthDB : public AuthBase
 	{
 	public:
@@ -52,6 +54,8 @@ namespace rws
 		ActionRes getUsers(rws::UserSet& users, const std::string& user) override;
 		/// Fills @p roles with all roles.
 		ActionRes getRoles(rws::RoleSet& roles) override;
+		/// Reads auth_role_permissions and auth_user_roles, the input of the authorization back end.
+		ActionRes readGrants(rws::PolicySnapshot& snapshot) override;
 
 	protected:
 		/// Opens the connection from {connector, connection string}.

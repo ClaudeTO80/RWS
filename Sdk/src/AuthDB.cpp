@@ -9,6 +9,7 @@
 #include <variant>
 
 #include "RwsSdk/AuthDB.h"
+#include "RwsSdk/Common.h"
 #include "RwsSdk/DbHandler.h"
 #include "RwsSdk/Entity.h"
 
@@ -52,19 +53,50 @@ namespace
 		return {};
 	}
 
-	/// Converts an HTTP method to the string stored in auth_role_permissions.
-	std::optional<std::string> methodName(rws::METHOD m)
+	/// @return true when @p name is the reserved anonymous subject, which no user or role may take.
+	bool isReserved(const std::string& name)
 	{
-		switch (m)
-		{
-		case rws::METHOD::GET:     return "GET";
-		case rws::METHOD::POST:    return "POST";
-		case rws::METHOD::PUT:     return "PUT";
-		case rws::METHOD::PATCH:   return "PATCH";
-		case rws::METHOD::OPTIONS: return "OPTIONS";
-		case rws::METHOD::DELETE_: return "DELETE";
-		}
-		return std::nullopt;
+		return name == rws::anonymousSubject;
+	}
+
+	/// @return true when @p sql returns at least one row. The caller must hold the AuthDB mutex.
+	TK4CPP::DB::Result<bool> hasRow(TK4CPP::DB::IConnection& conn, const std::string& sql, const Params& params)
+	{
+		auto rs = conn.query(sql, params);
+		if (!rs)
+			return std::unexpected(rs.error());
+		return !rs->rows.empty();
+	}
+
+	/// Deletes a role, its permissions and its memberships in one transaction, so that no grant can outlive its role.
+	/// A grant can exist without a role row (a seed imports grants by name), so the rows are counted together.
+	/// The caller must hold the AuthDB mutex.
+	/// @return OK when any row was deleted; DATANOTFOUND when nothing named the role; FAILED on a database error.
+	Res deleteRoleRows(TK4CPP::DB::IConnection& conn, const std::string& rolename)
+	{
+		const Params params{ { "rolename", Value{ rolename } } };
+		std::int64_t removed = 0;
+
+		auto done = TK4CPP::DB::transaction(conn, [&]() -> TK4CPP::DB::Result<void> {
+			auto perms = conn.execute("DELETE FROM auth_role_permissions WHERE rolename = :rolename", params);
+			if (!perms)
+				return std::unexpected(perms.error());
+
+			auto links = conn.execute("DELETE FROM auth_user_roles WHERE rolename = :rolename", params);
+			if (!links)
+				return std::unexpected(links.error());
+
+			auto role = conn.execute("DELETE FROM auth_role WHERE rolename = :rolename", params);
+			if (!role)
+				return std::unexpected(role.error());
+
+			removed = *perms + *links + *role;
+			return {};
+		});
+		if (!done)
+			return fromDbError(done.error());
+
+		return removed == 0 ? Res{ Status::DATANOTFOUND, "Role not found" } : ok();
 	}
 
 	/// Deletes a user and all of its role assignments in one transaction.
@@ -151,6 +183,8 @@ rws::ActionRes rws::AuthDB::createUser(const std::string& uname, const std::stri
 {
 	if (uname.empty() || pwd.empty())
 		return wrongData("Missing username or password");
+	if (isReserved(uname))
+		return wrongData("The user name is reserved");
 
 	auto hashed = TK4CPP::Crypto::hashPassword(pwd);
 	if (!hashed)
@@ -183,6 +217,8 @@ rws::ActionRes rws::AuthDB::createRole(const std::string& rolename)
 {
 	if (rolename.empty())
 		return failed("Role not defined");
+	if (isReserved(rolename))
+		return wrongData("The role name is reserved");
 
 	std::scoped_lock lock(m_mutex);
 	if (!m_conn)
@@ -201,11 +237,7 @@ rws::ActionRes rws::AuthDB::removeRole(const std::string& rolename)
 	if (!m_conn)
 		return failed("Authentication database is not open");
 
-	auto res = m_conn->execute("DELETE FROM auth_role WHERE rolename = :rolename", { { "rolename", Value{ rolename } } });
-	if (!res)
-		return fromDbError(res.error());
-
-	return *res == 0 ? Res{ Status::DATANOTFOUND, "Role not found" } : ok();
+	return deleteRoleRows(*m_conn, rolename);
 }
 
 rws::ActionRes rws::AuthDB::setRolePermission(const std::string& rolename, const std::string& resource, METHOD action, USERROLEACTION roleAction)
@@ -213,8 +245,8 @@ rws::ActionRes rws::AuthDB::setRolePermission(const std::string& rolename, const
 	if (rolename.empty())
 		return wrongData("Empty rolename");
 
-	auto method = methodName(action);
-	if (!method)
+	const std::string method(rws::methodToString(action));
+	if (method.empty())
 		return wrongData("Unsupported HTTP method");
 
 	std::scoped_lock lock(m_mutex);
@@ -224,16 +256,28 @@ rws::ActionRes rws::AuthDB::setRolePermission(const std::string& rolename, const
 	const Params params{
 		{ "rolename", Value{ rolename } },
 		{ "resource", Value{ resource } },
-		{ "action", Value{ *method } } };
+		{ "action", Value{ method } } };
 
-	auto res = roleAction == USERROLEACTION::ADD
-		? m_conn->execute(
-			"INSERT INTO auth_role_permissions (rolename, permission, resource, action) VALUES (:rolename, 'allow', :resource, :action)",
-			params)
-		: m_conn->execute(
+	if (roleAction == USERROLEACTION::REMOVE)
+	{
+		auto res = m_conn->execute(
 			"DELETE FROM auth_role_permissions WHERE rolename = :rolename AND resource = :resource AND action = :action",
 			params);
+		return res ? ok() : fromDbError(res.error());
+	}
 
+	// Adding a grant twice keeps one row: the table has no unique key, so the check is done here.
+	auto present = hasRow(*m_conn,
+		"SELECT 1 FROM auth_role_permissions WHERE rolename = :rolename AND resource = :resource AND action = :action",
+		params);
+	if (!present)
+		return fromDbError(present.error());
+	if (*present)
+		return ok();
+
+	auto res = m_conn->execute(
+		"INSERT INTO auth_role_permissions (rolename, permission, resource, action) VALUES (:rolename, 'allow', :resource, :action)",
+		params);
 	return res ? ok() : fromDbError(res.error());
 }
 
@@ -248,14 +292,21 @@ rws::ActionRes rws::AuthDB::setUserRole(const std::string& user, const std::stri
 {
 	if (user.empty() || rolename.empty())
 		return wrongData("Empty username or rolename");
+	if (isReserved(user) || isReserved(rolename))
+		return wrongData("The reserved name cannot be assigned");
 
 	std::scoped_lock lock(m_mutex);
 	if (!m_conn)
 		return failed("Authentication database is not open");
 
-	auto res = m_conn->execute(
-		"INSERT INTO auth_user_roles (username, rolename) VALUES (:username, :rolename)",
-		{ { "username", Value{ user } }, { "rolename", Value{ rolename } } });
+	const Params params{ { "username", Value{ user } }, { "rolename", Value{ rolename } } };
+	auto present = hasRow(*m_conn, "SELECT 1 FROM auth_user_roles WHERE username = :username AND rolename = :rolename", params);
+	if (!present)
+		return fromDbError(present.error());
+	if (*present)
+		return ok();
+
+	auto res = m_conn->execute("INSERT INTO auth_user_roles (username, rolename) VALUES (:username, :rolename)", params);
 	return res ? ok() : fromDbError(res.error());
 }
 
@@ -403,6 +454,36 @@ rws::ActionRes rws::AuthDB::getRoles(rws::RoleSet& roles)
 	for (const auto& row : rs->rows)
 		roles.add(Entity::create<Role>(asText(row[0]), asText(row[1])));
 
+	return ok();
+}
+
+/**
+ * @brief Copies the grants and the memberships out of the database.
+ * @param snapshot[out] Replaced on success: the rows of auth_role_permissions (permission "allow") and of auth_user_roles.
+ * @return OK on success; FAILED on a database error, in which case @p snapshot is left unchanged.
+ */
+rws::ActionRes rws::AuthDB::readGrants(rws::PolicySnapshot& snapshot)
+{
+	std::scoped_lock lock(m_mutex);
+	if (!m_conn)
+		return failed("Authentication database is not open");
+
+	auto perms = m_conn->query(
+		"SELECT rolename, resource, action FROM auth_role_permissions WHERE permission = 'allow' ORDER BY rolename, resource, action");
+	if (!perms)
+		return fromDbError(perms.error());
+
+	auto links = m_conn->query("SELECT username, rolename FROM auth_user_roles ORDER BY username, rolename");
+	if (!links)
+		return fromDbError(links.error());
+
+	rws::PolicySnapshot out;
+	for (const auto& row : perms->rows)
+		out.policies.push_back({ asText(row[0]), asText(row[1]), asText(row[2]) });
+	for (const auto& row : links->rows)
+		out.groupings.push_back({ asText(row[0]), asText(row[1]) });
+
+	snapshot = std::move(out);
 	return ok();
 }
 

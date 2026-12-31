@@ -104,6 +104,11 @@ const std::string& rws::Service::getDescr() const
 	return m_descr;
 }
 
+const std::string& rws::Service::getPermission() const
+{
+	return m_permission;
+}
+
 const std::string& rws::Service::getFuncName()
 {
 	return m_lib ? m_lib->getFuncName() : emptyString;
@@ -133,6 +138,7 @@ std::shared_ptr<rws::Service> rws::Service::load(const std::shared_ptr<TK4CPP::X
 	output->m_name = xml::text(xmlNode, "Name");
 	output->m_descr = xml::text(xmlNode, "Description");
 	output->m_path = xml::text(xmlNode, "Path");
+	output->m_permission = xml::text(xmlNode, "Permission");
 
 	if (auto execNode = xml::node(xmlNode, "Execution"); execNode)
 		output->m_lib = ExecFunction::load(execNode);

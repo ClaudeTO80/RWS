@@ -78,11 +78,26 @@ add_subdirectory("${RWS_3RDPARTY_DIR}/TK4CPP" "${CMAKE_BINARY_DIR}/TK4CPP")
 
 add_subdirectory(Sdk)
 add_subdirectory(Server)
+add_subdirectory(Admin)
 
-option(RWS_BUILD_TESTS "Build the SDK self-test" OFF)
+option(RWS_BUILD_TESTS "Build the SDK self-test and the HTTP smoke test" OFF)
 if(RWS_BUILD_TESTS)
     enable_testing()
     add_executable(rws_selftest tests/SdkSelfTest.cpp)
     target_link_libraries(rws_selftest PRIVATE RwsSdk)
     add_test(NAME rws_selftest COMMAND rws_selftest)
+
+    # HTTP smoke test: needs the Casbin back end (the default build denies everything, so there is nothing to test).
+    # Needs curl and either sqlite3 or python3; the script exits with 77 (skipped) when they are missing.
+    if(RWS_ENABLE_CASBIN)
+        add_library(rws_smoke_plugin MODULE tests/smoke/plugin.cpp)
+        target_link_libraries(rws_smoke_plugin PRIVATE RwsSdk)
+        set_target_properties(rws_smoke_plugin PROPERTIES PREFIX "" OUTPUT_NAME "crm")
+        add_test(NAME rws_smoke
+            COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/tests/smoke/run_smoke.sh"
+                "$<TARGET_FILE:Rws>" "$<TARGET_FILE:RwsAdmin>" "$<TARGET_FILE:rws_smoke_plugin>"
+                "${CMAKE_CURRENT_SOURCE_DIR}/config/ACL/acl.conf"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/smoke/rws_app_server_config.xml")
+        set_tests_properties(rws_smoke PROPERTIES SKIP_RETURN_CODE 77)
+    endif()
 endif()

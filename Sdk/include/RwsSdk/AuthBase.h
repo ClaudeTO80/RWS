@@ -9,6 +9,7 @@
 
 #include "RwsSdk/Common.h"
 #include "RwsSdk/Entity.h"
+#include "RwsSdk/Policy.h"
 #include "RwsSdk/SDK.h"
 
 namespace rws
@@ -17,6 +18,8 @@ namespace rws
 	/// authenticate() checks the credentials through authenticateInternal() and, on success, issues a JWT that
 	/// carries the user name and the user's roles (see JWTHandler). The management methods are implemented by
 	/// each back end (for example AuthDB).
+	/// @note The roles in the token are informational. Authorization reads the current memberships from the
+	///       database, so a revoked role stops working at the next reload, not when the token expires.
 	class AuthBase
 	{
 	public:
@@ -88,6 +91,9 @@ namespace rws
 		virtual ActionRes getUsers(rws::UserSet& users) = 0;
 		/// Fills @p roles with all roles.
 		virtual ActionRes getRoles(rws::RoleSet& roles) = 0;
+		/// Reads every grant (the permissions of the roles, including those of "*") and every membership.
+		/// @param[out] snapshot Replaced with the grants on success.
+		virtual ActionRes readGrants(rws::PolicySnapshot& snapshot) = 0;
 		/// @}
 
 	protected:

@@ -25,13 +25,19 @@
 
 namespace
 {
-	/// Subject used by the authorization policies for requests without a bearer token.
-	constexpr std::string_view anonymousSubject = "*";
 	constexpr std::string_view bearerPrefix = "Bearer ";
 
 	/// Signal number of the last SIGINT or SIGTERM, or 0. Written by the signal handler, read by the stop watcher.
 	std::atomic<int> g_stopSignal{ 0 };
 	static_assert(decltype(g_stopSignal)::is_always_lock_free, "the signal handler needs a lock-free atomic");
+
+	/// Set by SIGHUP: the watcher thread reloads the grants from the authentication database.
+	std::atomic<bool> g_reloadRequested{ false };
+
+	void onReloadSignal(int)
+	{
+		g_reloadRequested.store(true, std::memory_order_relaxed);
+	}
 
 	/// Records the signal only: the server is stopped from the watcher thread, not from the handler.
 	void onStopSignal(int signal)
@@ -57,11 +63,9 @@ namespace
 		if (auto r = rws::AuthHandler::createUser(user, password); r.first != rws::sdk::ExecRes::OK)
 			rws::log::warn() << "User " << user << " not created: " << r.second;
 
+		// setUserRole() is stored in the database and refreshes the authorization back end: nothing else to do.
 		if (auto r = rws::AuthHandler::setUserRole(user, adminRole); r.first != rws::sdk::ExecRes::OK)
 			rws::log::warn() << "Role not assigned: " << r.second;
-
-		if (!rws::AuthorizationHandler::addUserToGroup(user, adminRole))
-			rws::log::warn() << "Group membership not added for " << user;
 
 		return true;
 	}
@@ -104,15 +108,15 @@ namespace
 	}
 
 	/// Authentication and authorization for every request, before routing.
-	httplib::Server::HandlerResponse preRouting(const httplib::Request& req, httplib::Response& res,
-		const std::vector<std::string>& corsOrigins)
+	/// The route of the request gives the permission to check; the subject is the user of the bearer token, or "*".
+	httplib::Server::HandlerResponse preRouting(const httplib::Request& req, httplib::Response& res, rws::RWS& srv)
 	{
-		applyCors(req, res, corsOrigins);
+		applyCors(req, res, srv.corsOrigins());
 
 		if (req.method == "OPTIONS")
 		{
 			// Authorization is listed explicitly: a wildcard does not cover it in a CORS preflight.
-			if (!corsOrigins.empty())
+			if (!srv.corsOrigins().empty())
 			{
 				res.set_header("Access-Control-Allow-Headers", "Authorization, Content-Type");
 				res.set_header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
@@ -141,9 +145,17 @@ namespace
 			}
 		}
 
-		// Policies match the path without the query string.
-		const std::string subject = user.empty() ? std::string(anonymousSubject) : user;
-		if (rws::AuthorizationHandler::isAuthorized(subject, req.path, req.method))
+		// A request that matches no route is refused here, so that no unregistered path reaches httplib unchecked.
+		const rws::RouteEntry* route = srv.findRoute(req.method, req.path);
+		if (!route)
+		{
+			rws::sdk::populateResponse(res, 404, "Not found", rws::sdk::ContentType::TEXT_PLAIN);
+			return httplib::Server::HandlerResponse::Handled;
+		}
+
+		// A route without a permission (no <Permission> in its service) is denied to everyone.
+		const std::string subject = user.empty() ? std::string(rws::anonymousSubject) : user;
+		if (!route->permission.empty() && rws::AuthorizationHandler::isAuthorized(subject, route->permission, req.method))
 			return httplib::Server::HandlerResponse::Unhandled;
 
 		if (user.empty())
@@ -170,6 +182,9 @@ int main(int argc, char** argv)
 	// Installed first, so a Ctrl+C during start-up is recorded and stops the server as soon as it listens.
 	std::signal(SIGINT, onStopSignal);
 	std::signal(SIGTERM, onStopSignal);
+#ifdef SIGHUP
+	std::signal(SIGHUP, onReloadSignal);  // reloads the grants from the database without a restart
+#endif
 
 	// Console output with a flush after every record: a line written before a kill is not lost.
 	TK4CPP::Logging::LogManager::instance().init(
@@ -184,6 +199,13 @@ int main(int argc, char** argv)
 		return 1;
 	}
 
+	// Declared before the server, so it runs after the server is destroyed: the authentication connection is closed
+	// while the database library is still alive (see AuthHandler::close()).
+	struct AuthCloser
+	{
+		~AuthCloser() { rws::AuthHandler::close(); }
+	} authCloser;
+
 	const std::filesystem::path baseDir(argv[1]);
 	if (!std::filesystem::is_directory(baseDir))
 	{
@@ -194,14 +216,13 @@ int main(int argc, char** argv)
 	rws::RWS srv;
 #ifdef RWS_WITH_CASBIN
 	const auto aclModel = baseDir / "config" / "ACL" / "acl.conf";
-	const auto aclPolicy = baseDir / "config" / "ACL" / "groups.csv";
-	if (!std::filesystem::exists(aclModel) || !std::filesystem::exists(aclPolicy))
+	if (!std::filesystem::exists(aclModel))
 	{
-		std::cerr << "Authorization files not found: " << aclModel << " and " << aclPolicy << '\n';
+		std::cerr << "Authorization model not found: " << aclModel << '\n';
 		return 3;
 	}
 
-	if (!srv.init<rws::AuthorizationHandlerCasbin>(baseDir, aclModel.string(), aclPolicy.string()))
+	if (!srv.init<rws::AuthorizationHandlerCasbin>(baseDir, aclModel.string()))
 		return 4;
 #else
 	// Built without Casbin (RWS_ENABLE_CASBIN=OFF): no policy is installed, so every request is denied.
@@ -210,15 +231,28 @@ int main(int argc, char** argv)
 	rws::log::warn() << "Authorization: no back end in this build (RWS_ENABLE_CASBIN=OFF), all requests are denied";
 #endif
 
+	// Seed: config/ACL/groups.csv is imported only into an empty authorization database. Later changes are made
+	// with RwsAdmin, and the database is the source of truth from then on. A failure is logged, and nothing is granted.
+	if (const auto seedFile = baseDir / "config" / "ACL" / "groups.csv"; std::filesystem::exists(seedFile))
+	{
+		if (auto r = rws::AuthHandler::importSeed(seedFile); r.first == rws::sdk::ExecRes::OK)
+			rws::log::info() << r.second;
+		else
+			rws::log::error() << "Authorization seed not imported: " << r.second;
+	}
+
 	if (!bootstrapAdmin())
 		return 5;
+
+	if (auto r = rws::AuthHandler::syncAuthorization(); r.first != rws::sdk::ExecRes::OK)
+		rws::log::warn() << "Authorization not loaded from the database: " << r.second;
 
 	srv.set_exception_handler(onException);
 	srv.set_logger([](const httplib::Request& req, const httplib::Response& res) {
 		rws::log::info() << req.method << ' ' << req.target << " -> " << res.status;
 		});
 	srv.set_pre_routing_handler([&srv](const httplib::Request& req, httplib::Response& res) {
-		return preRouting(req, res, srv.corsOrigins());
+		return preRouting(req, res, srv);
 		});
 
 	if (srv.corsOrigins().empty())
@@ -229,6 +263,14 @@ int main(int argc, char** argv)
 		bool announced = false;
 		while (!token.stop_requested())
 		{
+			if (g_reloadRequested.exchange(false))
+			{
+				if (auto r = rws::AuthHandler::syncAuthorization(); r.first == rws::sdk::ExecRes::OK)
+					rws::log::info() << "Authorization reloaded from the database";
+				else
+					rws::log::error() << "Authorization reload failed: " << r.second;
+			}
+
 			if (g_stopSignal.load(std::memory_order_relaxed) != 0)
 			{
 				if (!announced)

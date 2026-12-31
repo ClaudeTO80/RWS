@@ -73,33 +73,50 @@ namespace
 	}
 }
 
+const rws::RouteEntry* rws::RWS::findRoute(std::string_view method, std::string_view path) const
+{
+	const auto parsed = rws::methodFromString(method);
+	return parsed ? m_routes.find(*parsed, path) : nullptr;
+}
+
+const std::vector<rws::RouteEntry>& rws::RWS::routes() const
+{
+	return m_routes.entries();
+}
+
 void rws::RWS::addGet(const std::string& path, httplib::Server::Handler f)
 {
+	m_routes.add(METHOD::GET, path, path);
 	m_svr->Get(path, f);
 }
 
 void rws::RWS::addPost(const std::string& path, httplib::Server::Handler f)
 {
+	m_routes.add(METHOD::POST, path, path);
 	m_svr->Post(path, f);
 }
 
 void rws::RWS::addPut(const std::string& path, httplib::Server::Handler f)
 {
+	m_routes.add(METHOD::PUT, path, path);
 	m_svr->Put(path, f);
 }
 
 void rws::RWS::addPatch(const std::string& path, httplib::Server::Handler f)
 {
+	m_routes.add(METHOD::PATCH, path, path);
 	m_svr->Patch(path, f);
 }
 
 void rws::RWS::addOptions(const std::string& path, httplib::Server::Handler f)
 {
+	m_routes.add(METHOD::OPTIONS, path, path);
 	m_svr->Options(path, f);
 }
 
 void rws::RWS::addDelete(const std::string& path, httplib::Server::Handler f)
 {
+	m_routes.add(METHOD::DELETE_, path, path);
 	m_svr->Delete(path, f);
 }
 
@@ -386,6 +403,16 @@ bool rws::RWS::loadApplications()
 			auto f = reinterpret_cast<ServiceFunction>(*funcSymbol);
 			const std::string route = app->getEntry() + service->getPath();
 
+			// The permission is namespaced by the application, so two applications cannot share a rule by accident.
+			// A service without <Permission> is registered, but its route is denied (see Server.cpp).
+			const std::string permission = service->getPermission().empty()
+				? std::string{}
+				: "app:" + appName + ":" + service->getPermission();
+			if (permission.empty())
+				rws::log::warn() << "Service " << serviceName << " of application " << appName
+					<< " has no <Permission>: " << route << " is denied to every request";
+
+			m_routes.add(service->getMethod(), route, permission);
 			switch (service->getMethod())
 			{
 			case rws::METHOD::GET:		m_svr->Get(route, f);		break;

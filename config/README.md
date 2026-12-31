@@ -11,7 +11,7 @@ base/
     auth.xml          authentication database
     jwt.key           JWT signing key (chmod 600, >= 32 bytes) - not in version control
     ACL/acl.conf      Casbin model (only with RWS_ENABLE_CASBIN=ON)
-    ACL/groups.csv    Casbin policies (only with RWS_ENABLE_CASBIN=ON)
+    ACL/groups.csv    seed of the grants, imported into an empty authorization database (optional)
   apps/               one sub-folder per application with rws_app_server_config.xml
 ```
 
@@ -38,6 +38,10 @@ openssl req -x509 -newkey rsa:2048 -nodes -keyout config/certs/server.key \
   -out config/certs/server.crt -days 365 -subj "/CN=localhost"
 ```
 
-Note: with Casbin enabled, the group memberships created by the bootstrap are kept in memory. They are
-recreated at each start only when the bootstrap variables are set. Without Casbin no request is authorized
-(see README.md, section Authorization).
+Note: the grants and memberships are stored in the authentication database, so they survive a restart. The
+bootstrap administrator is assigned to `rws_admin` at each start while the bootstrap variables are set. Without
+Casbin no request is authorized (see README.md, section Authorization).
+
+The seed `groups.csv` has two kinds of line: `p, subject, permission, METHOD` and `g, user, role`. The permission
+of a service is `app:<application>:<Permission>`; the permission of a route added in code is its path. The seed is
+imported only into an empty database. To change grants later, use `RwsAdmin`.
