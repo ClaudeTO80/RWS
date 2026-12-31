@@ -93,7 +93,8 @@ in this revision (see `TODO.md`).
 
 ## Behaviour notes
 
-- Logging goes to `std::cout`, which is buffered: lines may be missing when the process is killed.
+- Logging goes through `TK4CPP::Logging` to stdout, with one line per record, each flushed when it is written, so
+  no line is lost when the process is killed. Warnings and errors carry their level (they used to go to stderr).
 - Relative paths in `server.xml` are resolved from `config/`; paths in `db.xml` and `auth.xml` are relative
   to the working directory.
 
@@ -110,6 +111,9 @@ Checked on Ubuntu 24.04 (arm64), GCC 13.3, CMake, OpenSSL 3.0, TK4CPP 1.7.0 (`b0
   gets no response.
 - Plugin smoke test: a shared library with `onLoad` and one service loaded through `rws::DynLib`. `onLoad` ran and
   the route was registered (401 under default deny, not 404).
+- 2026-12-31 (Debug, Linux, GCC 13.3, TK4CPP `feature/section2-dynlib-jwt-logging` at 00bd6d1): plugin loading goes through
+  `TK4CPP::DynLib` and the same smoke test gives the same result; log lines appear in stdout as they are written.
+  `rws_selftest` 'All checks passed'.
 - `RWS_ENABLE_POSTGRESQL=ON` (2026-12-31, Debug, TK4CPP `fad38e7` with `TK4CPP_DB_POSTGRESQL`, libpq 16.16, Unix Makefiles):
   the server builds and links, `RWS_BUILD_TESTS=ON` gives `rws_selftest` 29 of 29 `[ok]`, 0 failed. The selftest does
   not open a PostgreSQL connection, so the PostgreSQL path of `openConnection()` is compiled but not run here.

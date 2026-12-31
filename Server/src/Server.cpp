@@ -10,6 +10,7 @@
 #include "RwsSdk/AuthHandler.h"
 #include "RwsSdk/AuthorizationHandler.h"
 #include "RwsSdk/JWTHandler.h"
+#include "RwsSdk/Log.h"
 
 namespace
 {
@@ -30,16 +31,16 @@ namespace
 
 		// The role and the user may already exist from a previous start: that is not an error.
 		if (auto r = rws::AuthHandler::createRole(adminRole); r.first != rws::sdk::ExecRes::OK)
-			std::cout << "Role " << adminRole << " not created: " << r.second << '\n';
+			rws::log::warn() << "Role " << adminRole << " not created: " << r.second;
 
 		if (auto r = rws::AuthHandler::createUser(user, password); r.first != rws::sdk::ExecRes::OK)
-			std::cout << "User " << user << " not created: " << r.second << '\n';
+			rws::log::warn() << "User " << user << " not created: " << r.second;
 
 		if (auto r = rws::AuthHandler::setUserRole(user, adminRole); r.first != rws::sdk::ExecRes::OK)
-			std::cout << "Role not assigned: " << r.second << '\n';
+			rws::log::warn() << "Role not assigned: " << r.second;
 
 		if (!rws::AuthorizationHandler::addUserToGroup(user, adminRole))
-			std::cout << "Group membership not added for " << user << '\n';
+			rws::log::warn() << "Group membership not added for " << user;
 
 		return true;
 	}
@@ -114,6 +115,12 @@ namespace
 
 int main(int argc, char** argv)
 {
+	// Console output with a flush after every record: a line written before a kill is not lost.
+	TK4CPP::Logging::LogManager::instance().init(
+		TK4CPP::Logging::LogConfig::consoleOnly(TK4CPP::Logging::Level::Info)
+			.withPattern("[%Y-%m-%d %H:%M:%S.%e] [%n] [%^%l%$] %v")
+			.withFlushLevel(TK4CPP::Logging::Level::Trace));
+
 	if (argc < 2)
 	{
 		std::cerr << "Usage: " << argv[0] << " <base-folder>\n"
@@ -144,7 +151,7 @@ int main(int argc, char** argv)
 	// Built without Casbin (RWS_ENABLE_CASBIN=OFF): no policy is installed, so every request is denied.
 	if (!srv.init(baseDir))
 		return 4;
-	std::cout << "Authorization: no back end in this build (RWS_ENABLE_CASBIN=OFF), all requests are denied\n";
+	rws::log::warn() << "Authorization: no back end in this build (RWS_ENABLE_CASBIN=OFF), all requests are denied";
 #endif
 
 	if (!bootstrapAdmin())
@@ -152,12 +159,12 @@ int main(int argc, char** argv)
 
 	srv.set_exception_handler(onException);
 	srv.set_logger([](const httplib::Request& req, const httplib::Response& res) {
-		std::cout << req.method << ' ' << req.target << " -> " << res.status << '\n';
+		rws::log::info() << req.method << ' ' << req.target << " -> " << res.status;
 		});
 	srv.set_pre_routing_handler(preRouting);
 
-	std::cout << "Starting " << srv.name() << " on port " << srv.port()
-		<< (srv.tlsEnabled() ? " (HTTPS)" : " (HTTP)") << '\n';
+	rws::log::info() << "Starting " << srv.name() << " on port " << srv.port()
+		<< (srv.tlsEnabled() ? " (HTTPS)" : " (HTTP)");
 
 	return srv.start() ? 0 : 6;
 }

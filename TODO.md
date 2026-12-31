@@ -32,7 +32,11 @@ Gaps to close in TK4CPP:
 
 ### 2.2 `TK4CPP::DynLib` (new module, used by RWS through `rws::DynLib`)
 
-Proposed interface, close to `rws::DynLib`:
+- [x] Done: `TK4CPP::DynLib` in `modules/DynLib` (TK4CPP repository). `rws::DynLib` is removed; `Sdk/src/Rws.cpp`
+  calls `TK4CPP::DynLib::open()` and keeps the libraries in `std::vector<TK4CPP::DynLib::Library>`. Tests: 15 of 15 on
+  Linux (shared and static) and 15 of 15 under Wine (MinGW). Not run on Windows.
+
+Interface as implemented (it is the design below with `Result<T>`, a `Binding` argument and `symbolAs<Fn>()`):
 
 ```cpp
 namespace TK4CPP::DynLib {
@@ -47,21 +51,30 @@ namespace TK4CPP::DynLib {
 ```
 
 Notes: `Result<T>` instead of exceptions, as in the other modules; Windows uses `LoadLibraryW`/`FreeLibrary`;
-the symbol lookup returns `void*` and the caller casts it to the service function type. Unlike Poco, the
-module should also offer a flag for `RTLD_NOW` versus lazy binding.
+the symbol lookup returns `void*` and the caller casts it to the service function type. The `RTLD_NOW` versus lazy
+flag is `Binding` (POSIX only).
 
 Migration: once the module exists, `Sdk/src/DynLib.cpp` is removed and `rws::DynLib` becomes a thin alias.
 
 ### 2.3 JWT key from file
 
-`TK4CPP::JWT::JWTHandler::setSecretKeyFromFile` is POSIX-only. RWS already works around it with the key read in
-`JWTHandler::loadSecretKeyFromFile`. Plan: make the file read portable in TK4CPP so the Windows build does not
+- [x] Done in TK4CPP (`modules/JWT/src/KeyFile.cpp`): `setSecretKeyFromFile` and `addSigningKeyFromFile` now read the
+  file on Windows too. The Windows checks are the owner (must be the current user), the access list (only the owner,
+  LocalSystem and Administrators may hold an allow entry; a NULL DACL is rejected), the reparse-point and size rules.
+  RWS's `loadSecretKeyFromFile` now only forwards to it. Verified under Wine 9.0 with a harness (12 of 12 checks);
+  not run on a real Windows host, and Wine's ACL emulation is not NTFS.
+
+Original plan, kept for the record: make the file read portable in TK4CPP so the Windows build does not
 need its own path.
 
-### 2.4 Logging (candidate, not started)
+### 2.4 Logging
 
-The server logs to `std::cout`, which is buffered and loses lines on kill. A `TK4CPP::Logging` module with
-levels, a flush on each line and a file sink would replace it. TK4CPP_BUILD_LOGGING already exists but is off.
+- [x] Done: `TK4CPP::Logging` (levels, console and file sinks, `flushLevel`) is now used by RWS. Its static library is
+  built as position-independent code, which RWS needs because `RwsSdk` is a shared library. `Sdk/src/Rws.cpp`,
+  `Sdk/src/Application.cpp` and `Server/src/Server.cpp` log through `rws::log` (`Sdk/include/RwsSdk/Log.h`); `main()`
+  sets a console sink with `flushLevel = Trace`, so every line is flushed. The usage text and the CLI argument
+  errors in `Server/src/Server.cpp`, and the logo, still go directly to `std::cerr` and `std::cout`.
+- Behaviour change: warnings and errors that were on stderr now go to stdout, through the logger, with a level tag.
 
 ## 3. RWS: open items
 
@@ -87,20 +100,21 @@ levels, a flush on each line and a file sink would replace it. TK4CPP_BUILD_LOGG
 
 - Library lifetime: libraries stay loaded until exit. Unloading at run time is not supported.
 - A plugin whose `onLoad` throws is not guarded yet.
-- Windows: `DynLib` is written but not built or tested.
+- Windows: `TK4CPP::DynLib` is tested under Wine only (see 2.2). The RWS server itself has not been built for Windows.
 
 ### 3.4 Server
 
 - Signal handling (SIGINT/SIGTERM) is not wired to `RWS::stop()`.
 - CORS: `Access-Control-Allow-Origin: *` on every response. Make it configurable.
-- The stdout logger should flush (see 2.4).
+- Done (see 2.4): the logger flushes after every line.
 - JWT claims: no `iat`, `jti` or revocation; the issuer is fixed to `auth0`.
 
 ### 3.5 Security follow-ups from the review
 
 - Legacy password hashes from the original code cannot be verified by the PBKDF2 path. Users created before this
   revision must be re-created or migrated.
-- The JWT key must be at least 32 bytes and is read from file (POSIX mode bits are not checked on Windows).
+- The JWT key must be at least 32 bytes and is read from file. The owner and permission rules apply on POSIX
+  (mode bits) and on Windows (access list, see 2.3).
 
 ### 3.6 Tests
 

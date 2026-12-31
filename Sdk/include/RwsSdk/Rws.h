@@ -16,7 +16,7 @@
 #include "RwsSdk/AuthHandler.h"
 #include "RwsSdk/AuthorizationHandler.h"
 #include "RwsSdk/DbHandler.h"
-#include "RwsSdk/DynLib.h"
+#include "TK4CPP/DynLib/DynLib.h"
 #include "RwsSdk/FileSystemHandler.h"
 #include "RwsSdk/JWTHandler.h"
 
@@ -120,6 +120,6 @@ namespace rws
 		std::shared_ptr<rws::ApplicationsHandler> m_appH;
 
 		/// Loaded plugin libraries. They must outlive the routes that point into them.
-		std::vector<std::unique_ptr<DynLib>> m_libraries;
+		std::vector<TK4CPP::DynLib::Library> m_libraries;
 	};
 }
