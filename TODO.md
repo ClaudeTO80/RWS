@@ -125,7 +125,7 @@ need its own path.
 ## 4. Repository
 
 - [ ] Add the soci, TK4CPP and other third-party repositories as submodules (see `3rdParty/README.md`).
-- [ ] Decide whether `docs/REVIEW.md` is archived or rewritten in English.
+- [x] Decided: `docs/REVIEW.md` is archived as `docs/archive/REVIEW.md` (kept in Italian).
 
 ## 5. Authorization SDK: design
 

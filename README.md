@@ -18,7 +18,7 @@ is denied (see the Authorization section below).
 | `TODO.md`           | Open items, the TK4CPP design for the Poco replacements, and the roadmap   |
 | `config/README.md`  | Run-time layout of the base folder and the configuration files            |
 | `3rdParty/README.md`| Third-party dependencies and how to provide them                          |
-| `docs/REVIEW.md`    | Review of the original code (in Italian). Partly superseded by `TODO.md`  |
+| `docs/archive/REVIEW.md` | Archived review of the original code (in Italian). Superseded by `TODO.md` |
 
 ## Requirements
 

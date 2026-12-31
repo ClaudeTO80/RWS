@@ -98,7 +98,7 @@ Sdk/                   libreria RwsSdk (condivisa)
 Server/                eseguibile Rws
 tests/SdkSelfTest.cpp self-test (RWS_BUILD_TESTS=ON)
 config/                esempi di server.xml, db.xml, auth.xml, ACL/
-docs/REVIEW.md         questo documento
+docs/archive/REVIEW.md questo documento (archiviato)
 ```
 
 Opzioni CMake:
