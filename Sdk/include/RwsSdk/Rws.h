@@ -149,6 +149,10 @@ namespace rws
 		/// @copydoc authServiceName() const
 		const std::string& authServiceName();
 
+		/// @return The origins allowed by CORS, from <CORS><AllowOrigin> in server.xml. The list holds "*" when every
+		///         origin is allowed, and is empty when the CORS headers are disabled.
+		const std::vector<std::string>& corsOrigins() const;
+
 		/// @return The listening port from server.xml (2000 when not set).
 		int port();
 		/// @copydoc port()
@@ -176,6 +180,7 @@ namespace rws
 		std::filesystem::path m_jwtKeyFile;       ///< JWT signing key file, resolved from config/; empty when not set.
 
 		std::string m_srvName{ "localhost" };     ///< Listening address.
+		std::vector<std::string> m_corsOrigins{ "*" }; ///< Origins allowed by CORS; see corsOrigins().
 		std::string m_srvAuthService{ "" };       ///< Name of the authentication service.
 		int m_srvPort{ 2000 };                    ///< Listening port.
 

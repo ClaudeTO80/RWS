@@ -13,6 +13,12 @@
 		<PrivateKeyFile>certs/server.key</PrivateKeyFile>
 	</SSL>
 
+	<!-- CORS: origins allowed to call the server from a browser. Comma-separated http:// or https:// origins, or "*" alone.
+	     No <CORS> element allows every origin (the historical behaviour). An empty AllowOrigin sends no CORS header. -->
+	<CORS>
+		<AllowOrigin>*</AllowOrigin>
+	</CORS>
+
 	<!-- JWT signing key: a file readable only by the server user (chmod 600), at least 32 random bytes.
 	     Alternative: the RWS_JWT_SECRET environment variable. The server refuses to start without one. -->
 	<JWT>

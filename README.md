@@ -78,6 +78,11 @@ The JWT signing key comes from `JWT/KeyFile` in `server.xml` or, when that is ab
 Authorization is decided per request in a pre-routing handler:
 
 - `OPTIONS` requests get `200` with CORS headers.
+- CORS is set by `<CORS><AllowOrigin>` in `server.xml`: an absent element allows every origin (`*`, as before), a
+  comma-separated list of `http://` or `https://` origins echoes the request's `Origin` when it is listed, and an
+  empty element sends no CORS header. `*` cannot be combined with other origins, and an invalid value stops the
+  server at start-up. The preflight allows `Authorization` and `Content-Type` explicitly, because a wildcard does
+  not cover `Authorization`.
 - A bearer token that does not validate gets `401`.
 - A request that the back end denies gets `401` (anonymous, with `WWW-Authenticate: Bearer`) or `403`
   (authenticated).
@@ -103,6 +108,9 @@ in this revision (see `TODO.md`).
   no line is lost when the process is killed. Warnings and errors carry their level (they used to go to stderr).
 - Relative paths in `server.xml` are resolved from `config/`; paths in `db.xml` and `auth.xml` are relative
   to the working directory.
+- `SIGINT` (Ctrl+C) and `SIGTERM` stop the server: the handler only records the signal, and a watcher thread calls
+  `RWS::stop()` within about 100 ms. The process then exits with status 0. A signal that arrives before `main` runs
+  is not handled and terminates the process with the default action.
 
 ## Verification
 
