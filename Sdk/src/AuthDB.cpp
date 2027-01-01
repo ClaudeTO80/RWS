@@ -165,6 +165,18 @@ void rws::AuthDB::initInternal(const std::vector<std::string>& values)
 	m_conn = openConnection(values[0], values[1], error);
 	if (!m_conn)
 		throw std::invalid_argument("AuthDB: " + error);
+
+	// Created when missing, so a database made before the table existed gets it at start-up. Schema changes are
+	// otherwise made by hand (see TODO.md, section 3.2).
+	if (auto created = m_conn->execute(
+			"CREATE TABLE IF NOT EXISTS auth_token_revocation (username TEXT PRIMARY KEY, revoked_at INTEGER NOT NULL)", Params{});
+		!created)
+	{
+		std::string text(TK4CPP::DB::toString(created.error().code));
+		if (!created.error().message.empty())
+			text.append(": ").append(created.error().message);
+		throw std::invalid_argument("AuthDB: cannot create auth_token_revocation: " + text);
+	}
 }
 
 rws::ActionRes rws::AuthDB::authenticateInternal(const std::string& uname, const std::string& cred)
@@ -484,6 +496,69 @@ rws::ActionRes rws::AuthDB::readGrants(rws::PolicySnapshot& snapshot)
 		out.groupings.push_back({ asText(row[0]), asText(row[1]) });
 
 	snapshot = std::move(out);
+	return ok();
+}
+
+/**
+ * @brief Records the current time as the revocation time of a user.
+ * @param uname The user whose tokens are refused. The user must exist.
+ * @return OK on success; WRONGDATA for an empty, reserved or unknown user; FAILED on a database error.
+ */
+rws::ActionRes rws::AuthDB::revokeTokens(const std::string& uname)
+{
+	if (uname.empty())
+		return wrongData("Empty username");
+	if (isReserved(uname))
+		return wrongData("The reserved name cannot be assigned");
+
+	std::scoped_lock lock(m_mutex);
+	if (!m_conn)
+		return failed("Authentication database is not open");
+
+	const Params userParams{ { "username", Value{ uname } } };
+	auto exists = hasRow(*m_conn, "SELECT 1 FROM auth_user WHERE username = :username", userParams);
+	if (!exists)
+		return fromDbError(exists.error());
+	if (!*exists)
+		return wrongData("User does not exist");
+
+	const auto now = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch());
+	const Params params{
+		{ "username", Value{ uname } },
+		{ "revoked_at", Value{ static_cast<std::int64_t>(now.count()) } } };
+	// Upsert: the syntax is the same in SQLite (3.24 and later) and in PostgreSQL.
+	auto res = m_conn->execute(
+		"INSERT INTO auth_token_revocation (username, revoked_at) VALUES (:username, :revoked_at) "
+		"ON CONFLICT (username) DO UPDATE SET revoked_at = excluded.revoked_at", params);
+	return res ? ok() : fromDbError(res.error());
+}
+
+/**
+ * @brief Reads the revocation time of every user.
+ * @param revoked[out] Replaced on success. A user with no row is not in the map.
+ * @return OK on success; FAILED on a database error or a revocation time that is not an integer, in which case
+ *         @p revoked is left unchanged.
+ */
+rws::ActionRes rws::AuthDB::readRevocations(std::map<std::string, std::chrono::seconds>& revoked)
+{
+	std::scoped_lock lock(m_mutex);
+	if (!m_conn)
+		return failed("Authentication database is not open");
+
+	auto rs = m_conn->query("SELECT username, revoked_at FROM auth_token_revocation");
+	if (!rs)
+		return fromDbError(rs.error());
+
+	std::map<std::string, std::chrono::seconds> out;
+	for (const auto& row : rs->rows)
+	{
+		const auto* seconds = std::get_if<std::int64_t>(&row[1]);
+		if (!seconds)
+			return failed("auth_token_revocation holds a revocation time that is not an integer");
+		out[asText(row[0])] = std::chrono::seconds(*seconds);
+	}
+
+	revoked = std::move(out);
 	return ok();
 }
 

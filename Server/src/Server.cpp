@@ -131,7 +131,9 @@ namespace
 		if (authHeader.starts_with(bearerPrefix))
 		{
 			const std::string token = authHeader.substr(bearerPrefix.size());
-			if (!rws::JWTHandler::validate(token))
+			// accept() checks the signature, expiry and issuer, and the revocation of the user: a token refused
+			// by RwsAdmin gets the same answer as an invalid one.
+			if (!rws::JWTHandler::accept(token))
 			{
 				rws::sdk::populateResponse(res, 401, "Authentication bearer token is not valid", rws::sdk::ContentType::TEXT_PLAIN);
 				return httplib::Server::HandlerResponse::Handled;
@@ -249,7 +251,9 @@ int main(int argc, char** argv)
 
 	srv.set_exception_handler(onException);
 	srv.set_logger([](const httplib::Request& req, const httplib::Response& res) {
-		rws::log::info() << req.method << ' ' << req.target << " -> " << res.status;
+		// Only the path is logged: the query string may carry credentials (for example a password in the URL),
+		// so req.target, which includes it, must not reach the log.
+		rws::log::info() << req.method << ' ' << req.path << " -> " << res.status;
 		});
 	srv.set_pre_routing_handler([&srv](const httplib::Request& req, httplib::Response& res) {
 		return preRouting(req, res, srv);

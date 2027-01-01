@@ -256,11 +256,24 @@ reload
 check 403 "unassigned bob is denied after SIGHUP" -H "Authorization: Bearer $TOKEN_BOB" "$B/crm/v1/users"
 check 200 "alice is still a member" -H "Authorization: Bearer $TOKEN_ALICE" "$B/crm/v1/users"
 
+# Token revocation: RwsAdmin refuses every token of alice issued up to now. The server applies it on SIGHUP.
+TOKEN_OLD=$TOKEN_ALICE
+expect_ok "revoke the tokens of alice" admin revoke-tokens alice
+check 200 "revoked token still accepted before SIGHUP" -H "Authorization: Bearer $TOKEN_OLD" "$B/crm/v1/users"
+reload
+check 401 "revoked token refused after SIGHUP" -H "Authorization: Bearer $TOKEN_OLD" "$B/crm/v1/users"
+# Tokens are dated in whole seconds, so a token issued in the revocation's second would be refused too: wait a second.
+sleep 1.1
+TOKEN_ALICE=$(login alice alice-password-123)
+check 200 "a token issued after the revocation is accepted" -H "Authorization: Bearer $TOKEN_ALICE" "$B/crm/v1/users"
+expect_exit 2 "revoke-tokens of an unknown user is refused" admin revoke-tokens nobody
+
 # Phase 4: show lists the stored rules; a restart without bootstrap keeps them.
 expect_grep "show lists the grant of rws_admin" "rws_admin, app:crm:users:read, GET" admin show
 stop
 start "" ""
 check 200 "grants survive a restart without bootstrap" -H "Authorization: Bearer $TOKEN_ALICE" "$B/crm/v1/users"
+check 401 "the revocation survives a restart" -H "Authorization: Bearer $TOKEN_OLD" "$B/crm/v1/users"
 stop
 
 echo "smoke: $PASS passed, $FAIL failed"

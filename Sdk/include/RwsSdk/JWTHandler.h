@@ -7,6 +7,7 @@
 #include <chrono>
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -61,6 +62,34 @@ namespace rws
 		/// Returns the "user" claim of a valid token, or an empty string.
 		/// @param token The token.
 		static std::string getUser(const std::string& token);
+
+		/// Sets the issuer written to new tokens and required from every token checked by accept().
+		/// The value comes from JWT/Issuer in server.xml. Call it before the server starts.
+		/// @param issuer Non-empty, at most 256 characters.
+		/// @return true when the issuer was set; false when it is empty or too long, and the previous one is kept.
+		static bool setIssuer(const std::string& issuer);
+
+		/// @return the issuer that new tokens carry.
+		static std::string issuer();
+
+		/// @return the `jti` of a token, or nothing when it has none. The signature is not checked: use accept() first.
+		static std::optional<std::string> tokenId(const std::string& token);
+
+		/// @return the `iat` of a token, in seconds since the epoch, or nothing when it has none. Not verified: use accept() first.
+		static std::optional<std::chrono::seconds> issuedAt(const std::string& token);
+
+		/// Revocation times by username. A token of a user is refused when it was issued at or before the user's time.
+		using RevocationTable = std::map<std::string, std::chrono::seconds>;
+
+		/// Replaces the revocation table. Thread-safe: the server calls it on SIGHUP while requests run.
+		/// @param revoked The table read from the authentication database.
+		static void setRevocations(const RevocationTable& revoked);
+
+		/// Full check of a bearer token: signature, expiry, issuer, a user claim, and the revocation of that user.
+		/// Use this instead of validate() and getUser() when the result decides access.
+		/// @param token The token.
+		/// @return true when the token is valid and its user has not revoked it.
+		static bool accept(const std::string& token);
 
 		/// Creates a token with the default lifetime.
 		/// @param username The "user" claim.

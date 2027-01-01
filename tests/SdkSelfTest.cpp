@@ -228,6 +228,75 @@ namespace
 			"removeRole reports DATANOTFOUND for an unknown role");
 	}
 
+	/// Token claims (iat, jti, issuer) and the per-user revocation of tokens, across a reload and a restart.
+	void testClaimsAndRevocation(const fs::path& work)
+	{
+		std::cout << "Token claims and revocation\n";
+
+		const fs::path dir = work / "revocation";
+		fs::create_directories(dir);
+		const fs::path dbFile = dir / "auth.db";
+		// The schema without auth_token_revocation: opening the database must create that table.
+		createSchema(dbFile);
+		const fs::path authXml = dir / "auth.xml";
+		writeFile(authXml, "<Authentication><DB><Connector><Type>SQLite</Type><ConnString>" + dbFile.string()
+			+ "</ConnString></Connector></DB></Authentication>");
+
+		const auto cfg = rws::AuthHandler::create(authXml);
+		check(cfg.first == rws::sdk::ExecRes::OK, "the database opens, and auth_token_revocation is created: " + cfg.second);
+		check(rws::AuthHandler::createUser("alice", "a long enough password").first == rws::sdk::ExecRes::OK, "alice is created");
+		check(rws::AuthHandler::createUser("bob", "another long password").first == rws::sdk::ExecRes::OK, "bob is created");
+
+		// Issuer: the default is auth0, and an invalid value is refused without changing it.
+		check(rws::JWTHandler::issuer() == "auth0", "the default issuer is auth0");
+		check(!rws::JWTHandler::setIssuer(""), "an empty issuer is refused");
+		check(!rws::JWTHandler::setIssuer(std::string(257, 'x')), "an issuer of 257 characters is refused");
+		check(rws::JWTHandler::setIssuer("rws-selftest"), "a valid issuer is set");
+
+		const auto aliceLogin = rws::AuthHandler::authenticate("alice", "a long enough password");
+		const auto bobLogin = rws::AuthHandler::authenticate("bob", "another long password");
+		check(aliceLogin.first == rws::sdk::ExecRes::OK && bobLogin.first == rws::sdk::ExecRes::OK, "both users log in");
+		const std::string aliceBefore = aliceLogin.second;
+		const std::string bobToken = bobLogin.second;
+
+		check(rws::JWTHandler::accept(aliceBefore), "a fresh token is accepted");
+		check(rws::JWTHandler::issuedAt(aliceBefore).has_value(), "the token carries iat");
+		const auto idBefore = rws::JWTHandler::tokenId(aliceBefore);
+		check(idBefore.has_value() && idBefore->size() == 32, "the token carries a 32-character jti");
+		check(rws::JWTHandler::tokenId(bobToken) != idBefore, "two tokens have different jti values");
+
+		// Revocation: every token of alice issued up to now is refused, and bob's tokens are not affected.
+		check(rws::AuthHandler::revokeTokens("alice").first == rws::sdk::ExecRes::OK, "revokeTokens accepts alice");
+		check(!rws::JWTHandler::accept(aliceBefore), "a token issued before the revocation is refused at once");
+		check(rws::JWTHandler::accept(bobToken), "the tokens of another user are not affected");
+		check(rws::AuthHandler::revokeTokens("nobody").first != rws::sdk::ExecRes::OK, "revokeTokens refuses an unknown user");
+		check(rws::AuthHandler::revokeTokens("").first != rws::sdk::ExecRes::OK, "revokeTokens refuses an empty user");
+
+		// A token issued after the revocation is accepted. Times are whole seconds, so wait past the second.
+		std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+		const auto aliceAfter = rws::AuthHandler::authenticate("alice", "a long enough password").second;
+		check(rws::JWTHandler::accept(aliceAfter), "a token issued after the revocation is accepted");
+		check(!rws::JWTHandler::accept(aliceBefore), "the earlier token stays refused");
+		check(rws::JWTHandler::tokenId(aliceAfter) != idBefore, "the new token has its own jti");
+
+		// Restart: a new handler on the same database reads the revocation back.
+		check(rws::AuthHandler::create(authXml).first == rws::sdk::ExecRes::OK, "the database is opened again");
+		check(rws::AuthHandler::syncAuthorization().first == rws::sdk::ExecRes::OK, "the revocations are loaded from the database");
+		check(!rws::JWTHandler::accept(aliceBefore), "the revocation survives a restart");
+		check(rws::JWTHandler::accept(aliceAfter), "the token issued after the revocation still works after a restart");
+
+		// The table used by SIGHUP replaces the previous one: with no revocation, the old token is valid again.
+		rws::JWTHandler::setRevocations({});
+		check(rws::JWTHandler::accept(aliceBefore), "setRevocations replaces the table");
+		check(rws::AuthHandler::syncAuthorization().first == rws::sdk::ExecRes::OK, "syncAuthorization reloads the table");
+		check(!rws::JWTHandler::accept(aliceBefore), "the next synchronization restores the revocation");
+
+		// A token from another issuer is refused when the configured issuer changes.
+		rws::JWTHandler::setIssuer("another-issuer");
+		check(!rws::JWTHandler::accept(aliceAfter), "a token with another issuer is refused");
+		rws::JWTHandler::setIssuer("auth0");
+	}
+
 	/// Pure rules: method names, route patterns, the route table and the policy file reader.
 	void testRoutesAndPolicyFile(const fs::path& work)
 	{
@@ -485,6 +554,7 @@ int main()
 
 	testJson();
 	testAuthAndJwt(work);
+	testClaimsAndRevocation(work);
 	testRoutesAndPolicyFile(work);
 	testNoBackEnd();
 #ifdef RWS_WITH_CASBIN

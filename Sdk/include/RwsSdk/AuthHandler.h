@@ -55,7 +55,11 @@ namespace rws
 		static ActionRes setRolePermission(const std::string& rolename, const std::string& permission, const std::string& method, bool add);
 		/// Copies the grants and the memberships out of the database.
 		static ActionRes readGrants(PolicySnapshot& snapshot);
-		/// Pushes the grants of the database to the authorization back end. Used at start-up and on SIGHUP.
+		/// Refuses the tokens of a user issued up to now. The running server applies it at its next synchronization
+		/// (start-up, SIGHUP, or the change itself when it runs in the same process).
+		static ActionRes revokeTokens(const std::string& user);
+		/// Pushes the grants of the database to the authorization back end, and the token revocations to JWTHandler.
+		/// Used at start-up and on SIGHUP. The revocations are loaded even when no authorization back end is installed.
 		/// @return OK when the back end holds the current grants, or when no back end is installed.
 		static ActionRes syncAuthorization();
 		/// Releases the back end and its database connection. Call it before the process exits: the connection must be
