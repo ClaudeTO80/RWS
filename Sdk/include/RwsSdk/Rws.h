@@ -4,14 +4,20 @@
  */
 #pragma once
 
+#include <atomic>
 #include <exception>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
+#include <mutex>
+#include <optional>
 #include <ostream>
+#include <shared_mutex>
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "TK4CPP/DB/Connection.h"
@@ -69,11 +75,32 @@ namespace rws
 		/// Finds the route that serves a request. Used by the pre-routing handler to pick the permission to check.
 		/// @param method HTTP method, upper case.
 		/// @param path   Request path, without the query string.
-		/// @return The route, or nullptr when no registered route matches (the request must then be refused).
-		const RouteEntry* findRoute(std::string_view method, std::string_view path) const;
+		/// @return A copy of the route, or std::nullopt when no registered route matches (the request must then be refused).
+		std::optional<RouteEntry> findRoute(std::string_view method, std::string_view path) const;
 
-		/// @return Every registered route, in registration order.
-		const std::vector<RouteEntry>& routes() const;
+		/// @return A copy of every registered route, in registration order.
+		std::vector<RouteEntry> routes() const;
+
+		/// Loads an application of the apps folder: opens its library, calls its onLoad() and binds its services.
+		/// A failure of onLoad() (an exception) is logged, the library is closed and no route of the application is
+		/// registered. A service whose route is already served by another application is skipped.
+		/// After start(), only routes that were already registered can be bound again (cpp-httplib cannot add
+		/// routes while it serves requests); a new route is then skipped with an error.
+		/// Thread-safe with respect to the other application calls, but not to init().
+		/// @param appName Name of the application (`<Info><Name>` of its configuration).
+		/// @return OK when loaded; DATAALREADYDEFINED when already loaded; DATANOTFOUND when the apps folder has no such
+		///         application; FAILED otherwise, with the reason.
+		ActionRes loadApplication(const std::string& appName);
+
+		/// Unloads a loaded application: its routes stop serving (requests get 404), the running requests of the
+		/// application finish, its optional onUnload() is called and its library is closed.
+		/// Must not be called from a route of the same application (that would wait for itself): it fails in that case.
+		/// @param appName Name of the application.
+		/// @return OK when unloaded; DATANOTFOUND when the application is not loaded; FAILED when called from its own route.
+		ActionRes unloadApplication(const std::string& appName);
+
+		/// @return The names of the loaded applications, in alphabetical order.
+		std::vector<std::string> loadedApplications() const;
 
 		/// Adds a GET route. Routes of plugins are added by their onLoad() entry point.
 		/// @param path Route path.
@@ -177,6 +204,13 @@ namespace rws
 		bool initInternal(const std::filesystem::path& baseDir);
 		bool loadApplications();
 
+		/// Registers a handler in the httplib server only (the route table is not changed). Caller holds
+		/// m_routesMutex exclusively, and the server has not started yet.
+		void registerHttp(METHOD method, const std::string& path, httplib::Server::Handler handler);
+
+		struct PluginLibrary;  ///< One loaded application library (defined in Plugins.cpp).
+		struct RouteSlot;      ///< The httplib handler of one method and pattern, bound to a plugin service (Plugins.cpp).
+
 	private:
 		/// TLS settings read from server.xml.
 		struct TlsConfig
@@ -199,9 +233,15 @@ namespace rws
 		std::shared_ptr<rws::FileSystemHandler> m_fs;     ///< Folder layout.
 		std::shared_ptr<rws::ApplicationsHandler> m_appH; ///< Applications found in apps/.
 
-		/// Loaded plugin libraries. They must outlive the routes that point into them.
-		std::vector<TK4CPP::DynLib::Library> m_libraries;
+		std::atomic<bool> m_started{ false };     ///< Set by start(): httplib no longer accepts new routes after it.
+		mutable std::shared_mutex m_routesMutex;  ///< Guards m_routes: shared for lookups, exclusive for changes.
+		RouteTable m_routes;                      ///< Every route with its permission, in registration order.
 
-		RouteTable m_routes;  ///< Every route with its permission, in registration order.
+		mutable std::mutex m_pluginsMutex;        ///< Serializes loadApplication() and unloadApplication().
+		/// Loaded applications by name. A library is closed when its entry is removed and no request uses it.
+		std::map<std::string, std::shared_ptr<PluginLibrary>> m_plugins;
+		/// Every httplib handler registered for a plugin route, by method and pattern. Never removed: a route
+		/// is unbound when its application is unloaded, and bound again when it is loaded again.
+		std::map<std::pair<METHOD, std::string>, std::shared_ptr<RouteSlot>> m_slots;
 	};
 }

@@ -45,9 +45,26 @@ bool rws::matchRoute(std::string_view pattern, std::string_view path) noexcept
 	return true;
 }
 
-void rws::RouteTable::add(METHOD method, std::string pattern, std::string permission)
+void rws::RouteTable::add(METHOD method, std::string pattern, std::string permission, std::string application)
 {
-	m_entries.push_back({ method, std::move(pattern), std::move(permission) });
+	m_entries.push_back({ method, std::move(pattern), std::move(permission), std::move(application) });
+}
+
+bool rws::RouteTable::contains(METHOD method, std::string_view pattern) const
+{
+	for (const auto& entry : m_entries)
+	{
+		if (entry.method == method && entry.pattern == pattern)
+			return true;
+	}
+	return false;
+}
+
+void rws::RouteTable::removeApplication(std::string_view application)
+{
+	std::erase_if(m_entries, [application](const RouteEntry& entry) {
+		return !entry.application.empty() && entry.application == application;
+		});
 }
 
 const rws::RouteEntry* rws::RouteTable::find(METHOD method, std::string_view path) const

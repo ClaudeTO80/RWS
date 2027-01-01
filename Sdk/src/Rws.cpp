@@ -3,6 +3,8 @@
  * @brief Implementation of rws::RWS: configuration reading, start-up, plugin loading and route registration.
  */
 #include <algorithm>
+#include <optional>
+#include <shared_mutex>
 #include <charconv>
 #include <system_error>
 #include <cstdlib>
@@ -13,7 +15,6 @@
 #include <vector>
 
 #include "RwsSdk/Rws.h"
-#include "TK4CPP/DynLib/DynLib.h"
 #include "RwsSdk/FileSystemHandler.h"
 #include "RwsSdk/Log.h"
 #include "RwsSdk/XmlUtil.h"
@@ -73,51 +74,77 @@ namespace
 	}
 }
 
-const rws::RouteEntry* rws::RWS::findRoute(std::string_view method, std::string_view path) const
+std::optional<rws::RouteEntry> rws::RWS::findRoute(std::string_view method, std::string_view path) const
 {
 	const auto parsed = rws::methodFromString(method);
-	return parsed ? m_routes.find(*parsed, path) : nullptr;
+	if (!parsed)
+		return std::nullopt;
+
+	std::shared_lock lock(m_routesMutex);
+	if (const RouteEntry* route = m_routes.find(*parsed, path))
+		return *route;  // a copy: the table may change as soon as the lock is released
+	return std::nullopt;
 }
 
-const std::vector<rws::RouteEntry>& rws::RWS::routes() const
+std::vector<rws::RouteEntry> rws::RWS::routes() const
 {
+	std::shared_lock lock(m_routesMutex);
 	return m_routes.entries();
+}
+
+void rws::RWS::registerHttp(METHOD method, const std::string& path, httplib::Server::Handler handler)
+{
+	switch (method)
+	{
+	case METHOD::GET:		m_svr->Get(path, std::move(handler));		break;
+	case METHOD::POST:		m_svr->Post(path, std::move(handler));		break;
+	case METHOD::PUT:		m_svr->Put(path, std::move(handler));		break;
+	case METHOD::PATCH:		m_svr->Patch(path, std::move(handler));		break;
+	case METHOD::OPTIONS:	m_svr->Options(path, std::move(handler));	break;
+	case METHOD::DELETE_:	m_svr->Delete(path, std::move(handler));	break;
+	}
 }
 
 void rws::RWS::addGet(const std::string& path, httplib::Server::Handler f)
 {
+	std::unique_lock lock(m_routesMutex);
 	m_routes.add(METHOD::GET, path, path);
-	m_svr->Get(path, f);
+	registerHttp(METHOD::GET, path, std::move(f));
 }
 
 void rws::RWS::addPost(const std::string& path, httplib::Server::Handler f)
 {
+	std::unique_lock lock(m_routesMutex);
 	m_routes.add(METHOD::POST, path, path);
-	m_svr->Post(path, f);
+	registerHttp(METHOD::POST, path, std::move(f));
 }
 
 void rws::RWS::addPut(const std::string& path, httplib::Server::Handler f)
 {
+	std::unique_lock lock(m_routesMutex);
 	m_routes.add(METHOD::PUT, path, path);
-	m_svr->Put(path, f);
+	registerHttp(METHOD::PUT, path, std::move(f));
 }
 
 void rws::RWS::addPatch(const std::string& path, httplib::Server::Handler f)
 {
+	std::unique_lock lock(m_routesMutex);
 	m_routes.add(METHOD::PATCH, path, path);
-	m_svr->Patch(path, f);
+	registerHttp(METHOD::PATCH, path, std::move(f));
 }
 
 void rws::RWS::addOptions(const std::string& path, httplib::Server::Handler f)
 {
+	std::unique_lock lock(m_routesMutex);
 	m_routes.add(METHOD::OPTIONS, path, path);
-	m_svr->Options(path, f);
+	registerHttp(METHOD::OPTIONS, path, std::move(f));
 }
 
 void rws::RWS::addDelete(const std::string& path, httplib::Server::Handler f)
 {
+	std::unique_lock lock(m_routesMutex);
 	m_routes.add(METHOD::DELETE_, path, path);
-	m_svr->Delete(path, f);
+	registerHttp(METHOD::DELETE_, path, std::move(f));
 }
 
 void rws::RWS::set_error_handler(std::function<void(const httplib::Request& req, httplib::Response& res)> f)
@@ -159,6 +186,9 @@ bool rws::RWS::start()
 		rws::log::error() << "Server cannot start: TLS certificate or private key could not be loaded";
 		return false;
 	}
+
+	// From here on httplib serves requests, so it must not get new routes (see loadApplication()).
+	m_started = true;
 
 	dumpLogo(std::cout);
 	rws::log::info() << "Listening on " << (m_tls.enabled ? "https" : "http") << "://" << m_srvName << ':' << m_srvPort;
@@ -332,100 +362,6 @@ bool rws::RWS::initInternal(const std::filesystem::path& baseDir)
 		rws::log::warn() << "Warning: authentication not initialized: " << res.second;
 
 	return loadApplications();
-}
-
-bool rws::RWS::loadApplications()
-{
-	if (!initApplicationsHandler())
-		return false;
-
-	std::shared_ptr<rws::ApplicationSet> apps = m_appH->getApplications();
-	const auto appsPath = getFileSystemHandler()->getAppsPath();
-
-	for (const auto& [appName, app] : *apps)
-	{
-		auto lib = app->getExecLib();
-		if (!lib)
-		{
-			rws::log::warn() << "Application " << appName << " has no <Library> element: skipped";
-			continue;
-		}
-
-		std::filesystem::path fullPath = lib->getFullPath();
-		if (fullPath.is_relative())
-			fullPath = appsPath / fullPath;
-		fullPath += TK4CPP::DynLib::suffix();
-
-		if (!std::filesystem::exists(fullPath))
-		{
-			rws::log::error() << "Library of application " << appName << " not found: " << fullPath;
-			continue;
-		}
-
-		const auto libPath = std::filesystem::canonical(fullPath);
-
-		auto opened = TK4CPP::DynLib::open(libPath);
-		if (!opened)
-		{
-			rws::log::error() << "Cannot load " << libPath << ": " << opened.error().message;
-			continue;
-		}
-
-		// The library is owned by m_libraries from this point on, so it stays loaded for the whole life of
-		// the server: the routes registered below point into it. Every later "continue" is safe.
-		m_libraries.push_back(std::move(*opened));
-		const TK4CPP::DynLib::Library& sharedLib = m_libraries.back();
-
-		const auto onLoadSymbol = sharedLib.symbol("onLoad");
-		if (!onLoadSymbol)
-		{
-			rws::log::warn() << "Library " << libPath << " exports no onLoad: skipped";
-			continue;
-		}
-
-		auto fload = reinterpret_cast<ServiceLoadFun>(*onLoadSymbol);
-		fload(libPath.parent_path(), this);
-
-		const auto services = app->getServices();
-		if (!services)
-			continue;
-
-		for (const auto& [serviceName, service] : *services)
-		{
-			const std::string& funcName = service->getFuncName();
-			const auto funcSymbol = sharedLib.symbol(funcName);  // an empty name is rejected by symbol()
-			if (!funcSymbol)
-			{
-				rws::log::warn() << "Function " << funcName << " of service " << serviceName << " not found: skipped";
-				continue;
-			}
-
-			auto f = reinterpret_cast<ServiceFunction>(*funcSymbol);
-			const std::string route = app->getEntry() + service->getPath();
-
-			// The permission is namespaced by the application, so two applications cannot share a rule by accident.
-			// A service without <Permission> is registered, but its route is denied (see Server.cpp).
-			const std::string permission = service->getPermission().empty()
-				? std::string{}
-				: "app:" + appName + ":" + service->getPermission();
-			if (permission.empty())
-				rws::log::warn() << "Service " << serviceName << " of application " << appName
-					<< " has no <Permission>: " << route << " is denied to every request";
-
-			m_routes.add(service->getMethod(), route, permission);
-			switch (service->getMethod())
-			{
-			case rws::METHOD::GET:		m_svr->Get(route, f);		break;
-			case rws::METHOD::POST:		m_svr->Post(route, f);		break;
-			case rws::METHOD::PUT:		m_svr->Put(route, f);		break;
-			case rws::METHOD::PATCH:	m_svr->Patch(route, f);		break;
-			case rws::METHOD::OPTIONS:	m_svr->Options(route, f);	break;
-			case rws::METHOD::DELETE_:	m_svr->Delete(route, f);	break;
-			}
-		}
-	}
-
-	return true;
 }
 
 std::shared_ptr<TK4CPP::DB::IConnection> rws::RWS::getDbConnection() const

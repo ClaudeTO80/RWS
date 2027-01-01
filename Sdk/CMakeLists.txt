@@ -26,3 +26,4 @@ target_link_libraries(RwsSdk PUBLIC
 	TK4CPP::JWT
 	TK4CPP::Logging
 	TK4CPP::XML)
+

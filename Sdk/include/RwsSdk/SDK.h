@@ -68,6 +68,12 @@ namespace rws
 	/// @param server The server that loads the plugin.
 	typedef void(*ServiceLoadFun)(const std::filesystem::path& appDir, const rws::RWS* const server);
 
+	/// Optional plugin exit point, called once before the library is unloaded (see RWS::unloadApplication()).
+	/// It runs after every request of the application has finished, and must not throw: an exception that
+	/// leaves the library is not caught by the server.
+	/// @param appDir The folder that contains the plugin library.
+	typedef void(*ServiceUnloadFun)(const std::filesystem::path& appDir);
+
 	/// Plugin service function, registered as an httplib route.
 	typedef void(*ServiceFunction)(const httplib::Request&, httplib::Response&);
 }

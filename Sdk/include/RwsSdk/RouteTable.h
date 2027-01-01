@@ -20,6 +20,7 @@ namespace rws
 		METHOD method{ METHOD::GET };  ///< HTTP method.
 		std::string pattern;           ///< Route pattern, for example "/crm/v1/users/:id".
 		std::string permission;        ///< Permission name. Empty when the route has none: it is always denied.
+		std::string application;       ///< Application that registered the route; empty for routes added by the host.
 	};
 
 	/// @param pattern A route pattern (see the file comment).
@@ -32,7 +33,16 @@ namespace rws
 	{
 	public:
 		/// Adds a route.
-		void add(METHOD method, std::string pattern, std::string permission);
+		/// @param method      HTTP method.
+		/// @param pattern     Route pattern.
+		/// @param permission  Permission that authorizes the route; empty denies every request.
+		/// @param application Application that owns the route; empty for host routes.
+		void add(METHOD method, std::string pattern, std::string permission, std::string application = {});
+		/// @return true when a route with the same method and pattern is already in the table.
+		bool contains(METHOD method, std::string_view pattern) const;
+		/// Removes every route of @p application. The other routes keep their order.
+		/// @param application The application name.
+		void removeApplication(std::string_view application);
 		/// @return The first route for @p method and @p path, or nullptr when none matches.
 		const RouteEntry* find(METHOD method, std::string_view path) const;
 		/// @return Every route, in registration order.
