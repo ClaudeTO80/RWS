@@ -98,9 +98,15 @@ need its own path.
 
 ### 3.3 Plugins
 
-- Library lifetime: libraries stay loaded until exit. Unloading at run time is not supported.
-- A plugin whose `onLoad` throws is not guarded yet.
-- Windows: `TK4CPP::DynLib` is tested under Wine only (see 2.2). The RWS server itself has not been built for Windows.
+- [x] Library lifetime: `RWS::unloadApplication()` and `RWS::loadApplication()` unload and load an application at run
+  time. Routes stop at once (404), running requests finish, the optional `onUnload()` runs, then the library is closed.
+  Routes added after `start()` cannot be created (cpp-httplib), only bound again. Test: `tests/LifecycleTest.cpp`
+  (`rws_lifecycle` in ctest, Linux and Wine).
+- [x] A plugin whose `onLoad` throws is not loaded: the exception is logged, the library is closed, no route is
+  registered. A service whose route is already served by another application is skipped.
+- [x] Windows: the server, the admin tool and the tests build with MinGW and pass under Wine (`rws_selftest`,
+  `rws_lifecycle`). Fixes: `-Wa,-mbig-obj`, `LIBXML_STATIC`, Winsock/crypt32/bcrypt at the end of the link line,
+  one copy of fmt (TK4CPP::Logging uses the fmt target of the program), dynamic libstdc++. Not run on a real Windows host.
 
 ### 3.4 Server
 

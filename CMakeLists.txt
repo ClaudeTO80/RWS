@@ -6,6 +6,22 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+# MinGW (GCC for Windows): the assembler limits a COFF object to 65279 sections' worth of text unless told otherwise.
+# Debug builds of the sources (cpp-httplib, OpenSSL headers, TK4CPP) exceed it without this flag.
+if(MINGW)
+    add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:-Wa,-mbig-obj>")
+    # A static libxml2 (and OpenSSL, built static) must not be declared as dllimport: without this define the
+    # headers name __imp_ symbols that a static archive does not provide.
+    add_compile_definitions(LIBXML_STATIC)
+endif()
+
+if(WIN32)
+    # Windows system libraries of the static dependencies: Winsock (cpp-httplib, OpenSSL), the certificate store
+    # (OpenSSL) and BCrypt (libxml2, OpenSSL). CMAKE_CXX_STANDARD_LIBRARIES puts them last on every link line, after
+    # the static archives that need them.
+    set(CMAKE_CXX_STANDARD_LIBRARIES "${CMAKE_CXX_STANDARD_LIBRARIES} -lws2_32 -lcrypt32 -lbcrypt")
+endif()
+
 option(RWS_ENABLE_TLS "Build HTTPS support (requires OpenSSL 3)" ON)
 option(RWS_ENABLE_CASBIN "Build the Casbin authorization back end (currently OFF: see TODO.md)" OFF)
 
@@ -74,6 +90,16 @@ set(TK4CPP_DB_POSTGRESQL   ${RWS_ENABLE_POSTGRESQL} CACHE BOOL "" FORCE)
 foreach(_m SCHEDULER CSV ZIP PROCESS PROPERTIESFILE SAMPLING)
     set(TK4CPP_BUILD_${_m} OFF CACHE BOOL "" FORCE)
 endforeach()
+# One fmt for the whole program: SOCI and spdlog (in TK4CPP::Logging) both use the fmt target defined here.
+# Defining it before TK4CPP keeps a single copy in the link (see TK4CPP modules/Logging).
+if(NOT TARGET fmt::fmt)
+    set(FMT_INSTALL OFF CACHE BOOL "" FORCE)
+    # The static fmt is linked into the shared RwsSdk library, so it must be position independent.
+    set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+    add_subdirectory("${RWS_3RDPARTY_DIR}/soci/3rdparty/fmt" "${CMAKE_BINARY_DIR}/fmt" EXCLUDE_FROM_ALL)
+    unset(CMAKE_POSITION_INDEPENDENT_CODE)
+endif()
+
 add_subdirectory("${RWS_3RDPARTY_DIR}/TK4CPP" "${CMAKE_BINARY_DIR}/TK4CPP")
 
 add_subdirectory(Sdk)
@@ -86,6 +112,14 @@ if(RWS_BUILD_TESTS)
     add_executable(rws_selftest tests/SdkSelfTest.cpp)
     target_link_libraries(rws_selftest PRIVATE RwsSdk)
     add_test(NAME rws_selftest COMMAND rws_selftest)
+
+    # Run-time test of the plugin lifecycle: a real server on localhost, plugins loaded, unloaded and reloaded.
+    add_library(rws_lifecycle_plugin MODULE tests/lifecycle/plugin.cpp)
+    target_link_libraries(rws_lifecycle_plugin PRIVATE RwsSdk)
+    set_target_properties(rws_lifecycle_plugin PROPERTIES PREFIX "" OUTPUT_NAME "lifecycle")
+    add_executable(rws_lifecycle_test tests/LifecycleTest.cpp)
+    target_link_libraries(rws_lifecycle_test PRIVATE RwsSdk)
+    add_test(NAME rws_lifecycle COMMAND rws_lifecycle_test "$<TARGET_FILE:rws_lifecycle_plugin>")
 
     # HTTP smoke test: needs the Casbin back end (the default build denies everything, so there is nothing to test).
     # Needs curl and either sqlite3 or python3; the script exits with 77 (skipped) when they are missing.

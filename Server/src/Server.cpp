@@ -146,7 +146,7 @@ namespace
 		}
 
 		// A request that matches no route is refused here, so that no unregistered path reaches httplib unchecked.
-		const rws::RouteEntry* route = srv.findRoute(req.method, req.path);
+		const auto route = srv.findRoute(req.method, req.path);
 		if (!route)
 		{
 			rws::sdk::populateResponse(res, 404, "Not found", rws::sdk::ContentType::TEXT_PLAIN);
