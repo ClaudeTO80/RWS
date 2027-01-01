@@ -4,6 +4,8 @@
  */
 #pragma once
 
+#include <chrono>
+#include <map>
 #include <vector>
 #include <string>
 
@@ -94,6 +96,12 @@ namespace rws
 		/// Reads every grant (the permissions of the roles, including those of "*") and every membership.
 		/// @param[out] snapshot Replaced with the grants on success.
 		virtual ActionRes readGrants(rws::PolicySnapshot& snapshot) = 0;
+		/// Records that the tokens of a user issued up to now must be refused. Tokens issued later are not affected.
+		/// A second call moves the time forward. The user must exist.
+		virtual ActionRes revokeTokens(const std::string& uname) = 0;
+		/// Reads the revocation time of every user that has one.
+		/// @param[out] revoked Replaced with the map from username to the revocation time, in seconds since the epoch.
+		virtual ActionRes readRevocations(std::map<std::string, std::chrono::seconds>& revoked) = 0;
 		/// @}
 
 	protected:

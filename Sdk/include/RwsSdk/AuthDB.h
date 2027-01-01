@@ -56,6 +56,10 @@ namespace rws
 		ActionRes getRoles(rws::RoleSet& roles) override;
 		/// Reads auth_role_permissions and auth_user_roles, the input of the authorization back end.
 		ActionRes readGrants(rws::PolicySnapshot& snapshot) override;
+		/// Stores the current time as the revocation time of a user, in auth_token_revocation.
+		ActionRes revokeTokens(const std::string& uname) override;
+		/// Reads auth_token_revocation.
+		ActionRes readRevocations(std::map<std::string, std::chrono::seconds>& revoked) override;
 
 	protected:
 		/// Opens the connection from {connector, connection string}.

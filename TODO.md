@@ -83,16 +83,17 @@ need its own path.
 - Casbin is optional (`RWS_ENABLE_CASBIN=ON`). It builds and links, and the grants come from the database (see 5.1).
   The default build has no back end, so the login endpoint is unreachable there.
 - `AuthorizationHandler` is a process-wide static, set once at start-up. The Casbin enforcer is guarded by one mutex.
-- The access log writes the request target, query string included. A login that takes its password in the query
-  string (as the smoke test does) therefore writes the password to the log. Logging should drop the query, or the
-  login should take a body. Not changed here.
+- [x] The access log wrote the request target, query string included, so a password sent in the query string reached
+  the log. It now logs `req.path` only (`Server/src/Server.cpp`). The login path already takes its credentials in the
+  body (`tests/smoke/run_smoke.sh`), so no client change is needed.
 
 ### 3.2 Database
 
 - `DbHandler::runQuery` and `runUpdateQuery` take SQL text. Callers must bind values through `Params`; a
   review pass is needed on any new query.
 - PostgreSQL: the query placeholder check reads the SQL text (`:name`), and BLOB columns are not tested.
-- Schema management (creating the authentication tables) is done by hand. A migration step is missing.
+- Schema management (creating the authentication tables) is done by hand. A migration step is missing. The one
+  exception is `auth_token_revocation`, created when the database is opened, if it does not exist.
 - `AuthDB::update` replaces a user's password; `AuthDB::remove` deletes a user and their role assignments after
   checking the password. Both are implemented and covered by the self-test (REVIEW point 11).
 
@@ -114,9 +115,11 @@ need its own path.
 - [x] CORS: `<CORS><AllowOrigin>` in `server.xml` (`*`, a list of origins, or disabled). The default is still `*`
       (no element), which is a policy choice to confirm before deployment. The preflight now also lists `Authorization`.
 - Done (see 2.4): the logger flushes after every line.
-- [ ] JWT claims: no `iat`, `jti` or revocation; the issuer is fixed to `auth0`. Blocked: `TK4CPP::JWT::JWTHandler::create()`
-      writes these claims, in the TK4CPP repository (its own `@todo` items). Options to decide: change TK4CPP, or create
-      tokens in RWS with a per-user cut-off (tokens issued before a revocation time are refused).
+- [x] JWT claims: tokens carry `iat` and a random `jti` (written by TK4CPP `JWTHandler::create()`). The issuer is set
+      in `server.xml` (`JWT/Issuer`, default `auth0`) and every token is checked against it in `rws::JWTHandler::accept()`.
+      Revocation is per user: `RwsAdmin revoke-tokens <user>` stores the time in `auth_token_revocation`, and the tokens of
+      that user issued at or before it are refused after SIGHUP (or at the next start). The `jti` is written but not yet
+      used: revocation of single tokens would need a store of identifiers, which this does not add.
 
 ### 3.5 Security follow-ups from the review
 

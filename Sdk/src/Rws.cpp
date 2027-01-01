@@ -290,6 +290,16 @@ bool rws::RWS::readCfg(const std::filesystem::path& xmlFileName)
 			JWTHandler::setTokenDuration(std::chrono::hours(value));
 	}
 
+	// The issuer is optional: without <JWT><Issuer> the default "auth0" stays, as before this element existed.
+	if (const std::string issuer = xml::text(root, "JWT/Issuer"); !issuer.empty())
+	{
+		if (!JWTHandler::setIssuer(issuer))
+		{
+			rws::log::error() << "Invalid <JWT><Issuer> in " << xmlFileName << ": it must be 1 to 256 characters";
+			return false;
+		}
+	}
+
 	return true;
 }
 

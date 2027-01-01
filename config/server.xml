@@ -24,5 +24,7 @@
 	<JWT>
 		<KeyFile>jwt.key</KeyFile>
 		<TokenDurationHours>24</TokenDurationHours>
+		<!-- Written to "iss" and required from every bearer token: 1 to 256 characters. -->
+		<Issuer>auth0</Issuer>
 	</JWT>
 </Server>

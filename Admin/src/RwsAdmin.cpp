@@ -8,6 +8,7 @@
  *          - grant <role> <permission> <METHOD>   lets the role use the permission with the method
  *          - revoke <role> <permission> <METHOD>  removes that grant
  *          - who-can <permission> <METHOD>   lists the roles and users that may use it
+ *          - revoke-tokens <user>            refuses every token of the user issued up to now
  *          - show                            lists every grant and membership
  *          The role "*" stands for the anonymous requests (for example, the login route).
  *          The running server reads the database at start-up and on SIGHUP: send it SIGHUP after a change.
@@ -42,6 +43,7 @@ namespace
 			<< "  grant <role> <permission> <METHOD>\n"
 			<< "  revoke <role> <permission> <METHOD>\n"
 			<< "  who-can <permission> <METHOD>\n"
+			<< "  revoke-tokens <user>\n"
 			<< "  show\n"
 			<< "  METHOD is one of GET, POST, PUT, PATCH, DELETE, OPTIONS. The role \"*\" is the anonymous subject.\n"
 			<< "  The server applies the change on its next start or after SIGHUP.\n";
@@ -153,6 +155,9 @@ int main(int argc, char** argv)
 	if (command == "revoke" && argsAre(3))
 		return finish(rws::AuthHandler::setRolePermission(args[0], args[1], args[2], false));
 
+	if (command == "revoke-tokens" && argsAre(1))
+		return finish(rws::AuthHandler::revokeTokens(args[0]));
+
 	if (command == "who-can" && argsAre(2))
 	{
 		rws::PolicySnapshot snapshot;
@@ -170,7 +175,7 @@ int main(int argc, char** argv)
 	}
 
 	if (command != "assign" && command != "unassign" && command != "grant" && command != "revoke"
-		&& command != "who-can" && command != "show")
+		&& command != "revoke-tokens" && command != "who-can" && command != "show")
 		std::cerr << "Unknown command: " << command << '\n';
 	usage(argv[0]);
 	return exitUsage;

@@ -7,6 +7,7 @@
 #include "RwsSdk/AuthBase.h"
 #include "RwsSdk/AuthorizationHandler.h"
 #include "RwsSdk/Common.h"
+#include "RwsSdk/JWTHandler.h"
 #include "RwsSdk/Log.h"
 #include "RwsSdk/XmlUtil.h"
 
@@ -157,10 +158,27 @@ rws::ActionRes rws::AuthHandler::readGrants(PolicySnapshot& snapshot)
 	return m_authClass ? m_authClass->readGrants(snapshot) : notInitialized();
 }
 
+rws::ActionRes rws::AuthHandler::revokeTokens(const std::string& user)
+{
+	if (!m_authClass)
+		return notInitialized();
+	auto r = m_authClass->revokeTokens(user);
+	refreshAfterChange();
+	return r;
+}
+
 rws::ActionRes rws::AuthHandler::syncAuthorization()
 {
 	if (!m_authClass)
 		return notInitialized();
+
+	// The revocations are loaded first and on every path: a token revoked by RwsAdmin must be refused even in a build
+	// without an authorization back end. A failed read keeps the table the server already has.
+	JWTHandler::RevocationTable revoked;
+	if (auto r = m_authClass->readRevocations(revoked); r.first != Status::OK)
+		return r;
+	JWTHandler::setRevocations(revoked);
+
 	if (!AuthorizationHandler::isInstalled())
 		return ok();  // nothing to refresh: every request is denied by the build
 

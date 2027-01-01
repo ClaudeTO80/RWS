@@ -105,8 +105,14 @@ Administration with the `RwsAdmin` executable (same base folder argument as the 
 RwsAdmin /path/to/base assign alice rws_admin
 RwsAdmin /path/to/base grant rws_admin app:crm:users:write POST
 RwsAdmin /path/to/base who-can app:crm:users:write POST
-kill -HUP <server pid>        # the server reloads the grants; a change made without SIGHUP applies at the next start
+RwsAdmin /path/to/base revoke-tokens alice   # refuses alice's tokens issued up to now
+kill -HUP <server pid>        # the server reloads the grants and the revocations; a change made without SIGHUP applies at the next start
 ```
+
+Tokens carry `iat` (issue time) and a random `jti`. The issuer is `auth0` unless `<JWT><Issuer>` in `server.xml`
+says otherwise, and every bearer token must carry it. `revoke-tokens` refuses the tokens of one user that were issued
+up to the moment of the revocation, so the user's next login works. Tokens are dated in whole seconds: a token issued
+in the same second as the revocation is refused as well. Revocation is per user, not per token.
 
 Without Casbin (the default build) no back end is installed, so **every request except `OPTIONS` is denied**.
 That includes `/auth/v1/login`, so no client can obtain a token from this build. Build with
@@ -126,6 +132,8 @@ That includes `/auth/v1/login`, so no client can obtain a token from this build.
 
 - Logging goes through `TK4CPP::Logging` to stdout, with one line per record, each flushed when it is written, so
   no line is lost when the process is killed. Warnings and errors carry their level (they used to go to stderr).
+- The access log writes the method, the path and the status of each request. The query string is not logged, so a
+  credential sent in the URL does not reach the log.
 - Relative paths in `server.xml` are resolved from `config/`; paths in `db.xml` and `auth.xml` are relative
   to the working directory.
 - `SIGINT` (Ctrl+C) and `SIGTERM` stop the server: the handler only records the signal, and a watcher thread calls
@@ -134,9 +142,14 @@ That includes `/auth/v1/login`, so no client can obtain a token from this build.
 
 ## Verification
 
-Checked on Ubuntu 24.04 (arm64), GCC 13.3, CMake, OpenSSL 3.0, TK4CPP 1.7.0 (`b010e28`) with SOCI:
+Checked on Ubuntu 24.04, GCC 13.3, CMake 3.28, Ninja, OpenSSL 3.0, libxml2 2.9, SQLite 3, TK4CPP 1.7.0 on branch
+`feature/jwt-claims-revocation` (its `JWTHandler` writes `iat`, `jti` and a configurable `iss`), SOCI, cpp-httplib 0.73.0,
+spdlog, with the dependencies outside this repository (`RWS_3RDPARTY_DIR`):
 
-- Debug build with TLS on and Casbin off: no errors, no warnings from RWS sources.
+- Release build with TLS on and Casbin off: `rws_selftest` 104 of 104 checks, `rws_lifecycle` passes. Reported on
+  2027-01-01. Not run: Debug, `-Werror`, Clang, Windows, a PostgreSQL build.
+- Release build with Casbin on (`-DRWS_ENABLE_CASBIN=ON`, casbin-cpp 87d4660): `ctest` 3 of 3 (`rws_selftest`,
+  `rws_lifecycle`, `rws_smoke`); the smoke script reports 37 passed, 0 failed. Build with `-j2`: `-j8` ran out of memory.
 - `rws_selftest`: all checks pass, covering JSON, PBKDF2 passwords, JWT, the `TK4CPP::DB` authentication
   queries (create, list, role changes), `db.xml` and the filesystem layout.
 - Scripted HTTP smoke test `tests/smoke/run_smoke.sh` (run by `ctest` as `rws_smoke` in the Casbin build; it skips with code 77 if `curl` or `sqlite3`/`python3` is missing): a plugin with three services, anonymous `GET` 401, `OPTIONS` 200, invalid bearer 401,
